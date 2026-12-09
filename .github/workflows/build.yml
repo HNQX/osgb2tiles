@@ -23,8 +23,10 @@ env:
 jobs:
   windows:
     name: Windows x64 (MSVC + vcpkg)
-    runs-on: windows-latest
+    # 固定 2022：baseline 与 MSVC 17.x 兼容性最好；windows-latest 现在会拿到 VS2026 预览镜像
+    runs-on: windows-2022
     timeout-minutes: 300
+
     permissions:
       contents: write
 
@@ -32,26 +34,26 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: 环境信息
-        shell: pwsh
-        run: |
-          cmake --version | Select-Object -First 1
-          git --version
-          Write-Host "workspace = $env:GITHUB_WORKSPACE"
-          Get-PSDrive C, D -ErrorAction SilentlyContinue | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}} -AutoSize
-
-      # 让 cl.exe / nmake / link.exe 进入 PATH（等价于 vcvars64.bat）
+      # 让 cl.exe / ninja / link.exe 进入 PATH（等价于 vcvars64.bat）
       - name: 准备 MSVC x64 环境
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+
+      - name: 环境信息
+        shell: pwsh
+        run: |
+          (Get-Command cl.exe).Source
+          (Get-Command ninja.exe).Source
+          cmake --version | Select-Object -First 1
+          git --version
 
       # vcpkg 二进制包缓存：命中后不再重复编译 gdal / osg / ktx 等重库
       - name: 恢复 vcpkg 二进制缓存
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/vcpkg-binary-cache
-          # 注意：steps.with 里不用 env 上下文，baseline 直接写死（与 vcpkg.json 一致）
+          # 注意：with 里不解析 env 上下文，baseline 直接写死（与 vcpkg.json 一致）
           key: vcpkg-2b79905aad2ce7189465c685f90636347f3ba767-x64-windows-${{ hashFiles('vcpkg.json') }}
           restore-keys: |
             vcpkg-2b79905aad2ce7189465c685f90636347f3ba767-x64-windows-
@@ -82,65 +84,83 @@ jobs:
         env:
           VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}/vcpkg-binary-cache,readwrite
         run: |
-          cmake -S . -B build -G "NMake Makefiles" `
-            -DCMAKE_BUILD_TYPE=Release `
-            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
-            -DVCPKG_TARGET_TRIPLET=$env:VCPKG_TRIPLET `
-            -DVCPKG_INSTALLED_DIR="$($PWD.Path)\build\vcpkg_installed"
-          if ($LASTEXITCODE -ne 0) { throw "CMake 配置失败" }
+          # 注意：PowerShell 里 "-DNAME=$var" 必须加引号，否则被当成参数 token，变量不展开
+          $cfg = @(
+            '-S', '.',
+            '-B', 'build',
+            '-G', 'Ninja',
+            '-DCMAKE_BUILD_TYPE=Release',
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake",
+            "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TRIPLET",
+            "-DVCPKG_INSTALLED_DIR=$($PWD.Path)\build\vcpkg_installed"
+          )
+          Write-Host "cmake $($cfg -join ' ')"
+          & cmake @cfg
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host '--- vcpkg-manifest-install.log (tail) ---'
+            Get-Content build\vcpkg-manifest-install.log -Tail 80 -ErrorAction SilentlyContinue
+            throw 'CMake 配置失败'
+          }
 
       - name: 编译
         shell: pwsh
         run: |
           $sw = [System.Diagnostics.Stopwatch]::StartNew()
-          cmake --build build
-          if ($LASTEXITCODE -ne 0) { throw "编译失败" }
+          & cmake --build build
+          if ($LASTEXITCODE -ne 0) { throw '编译失败' }
           $sw.Stop()
-          Write-Host ("编译耗时 {0:N1} 分钟" -f $sw.Elapsed.TotalMinutes)
-          Get-ChildItem build\bin -File | Where-Object Extension -eq '.exe' |
-            ForEach-Object { "{0}  {1} 字节" -f $_.Name, $_.Length }
+          Write-Host ('编译耗时 {0:N1} 分钟' -f $sw.Elapsed.TotalMinutes)
+          Get-ChildItem build\bin -File -ErrorAction SilentlyContinue |
+            Where-Object Extension -eq '.exe' |
+            ForEach-Object { '{0}  {1} 字节' -f $_.Name, $_.Length }
 
       - name: 冒烟测试（--help / 依赖自检）
         shell: pwsh
         run: |
-          $exe = "build\bin\osgb2tiles.exe"
+          $exe = 'build\bin\osgb2tiles.exe'
           if (-not (Test-Path $exe)) { throw "未生成 $exe" }
-          & $exe --help | Select-Object -First 5
-          if ($LASTEXITCODE -ne 0) { throw "--help 返回失败" }
-          foreach ($p in @('build\bin\proj\proj.db')) {
-            if (-not (Test-Path $p)) { throw "缺少运行期数据：$p" }
-          }
+          # 不要用 Select-Object -First 截断管道，会提前杀掉进程并让退出码失真
+          & $exe --help > help.txt 2>&1
+          $rc = $LASTEXITCODE
+          Get-Content help.txt -TotalCount 5
+          if ($rc -ne 0) { throw "--help 退出码 $rc" }
+          if (-not (Test-Path 'build\bin\proj\proj.db')) { throw '缺少运行期数据：build\bin\proj\proj.db' }
           $plugins = Get-ChildItem build\bin -Directory -Filter 'osgPlugins-*'
-          if (-not $plugins) { throw "缺少 osgPlugins-* 目录" }
-          Write-Host "OSG 插件目录: $($plugins.Name)（$((Get-ChildItem $plugins[0].FullName -File).Count) 个文件）"
+          if (-not $plugins) { throw '缺少 osgPlugins-* 目录' }
+          $n = (Get-ChildItem $plugins[0].FullName -File).Count
+          Write-Host "OSG 插件目录: $($plugins[0].Name)（$n 个文件）"
+          if ($n -lt 80) { throw "OSG 插件数量异常: $n" }
+          $dll = (Get-ChildItem build\bin -File -Filter '*.dll').Count
+          Write-Host "运行期 DLL: $dll 个"
+          if ($dll -lt 40) { throw "DLL 数量异常: $dll" }
 
       - name: 打包
         shell: pwsh
         run: |
-          $dist = "dist\osgb2tiles-win64"
+          $dist = 'dist\osgb2tiles-win64'
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          Copy-Item "build\bin\*" $dist -Recurse -Force
-          Copy-Item "gui\*" $dist -Force
-          Copy-Item "docs\使用说明.md" $dist -Force
-          Copy-Item "osgb2tiles_gui.py" $dist -Force -ErrorAction SilentlyContinue
+          Copy-Item 'build\bin\*' $dist -Recurse -Force
+          Copy-Item 'gui\*' $dist -Force
+          Copy-Item 'docs\使用说明.md' $dist -Force
+          if (Test-Path 'osgb2tiles_gui.py') { Copy-Item 'osgb2tiles_gui.py' $dist -Force }
 
-          $info = @(
-            ("构建时间 : {0}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
-            ("提交     : {0}" -f $env:GITHUB_SHA)
-            ("分支/标签: {0}" -f $env:GITHUB_REF_NAME)
-            ("运行记录 : {0}/{1}/actions/runs/{2}" -f $env:GITHUB_SERVER_URL, $env:GITHUB_REPOSITORY, $env:GITHUB_RUN_ID)
-            ("编译器   : MSVC x64 (GitHub Actions windows-latest)")
-          )
-          $info | Set-Content "$dist\BUILD-INFO.txt" -Encoding UTF8
+          @(
+            ('构建时间 : {0}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
+            ('提交     : {0}' -f $env:GITHUB_SHA)
+            ('分支/标签: {0}' -f $env:GITHUB_REF_NAME)
+            ('运行记录 : {0}/{1}/actions/runs/{2}' -f $env:GITHUB_SERVER_URL, $env:GITHUB_REPOSITORY, $env:GITHUB_RUN_ID)
+            ('编译器   : MSVC x64')
+            ('依赖     : vcpkg baseline {0}' -f $env:VCPKG_BASELINE)
+          ) | Set-Content "$dist\BUILD-INFO.txt" -Encoding UTF8
 
           $files = Get-ChildItem $dist -Recurse -File
-          Write-Host ("打包 {0} 个文件，{1:N1} MB" -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB))
+          Write-Host ('打包 {0} 个文件，{1:N1} MB' -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB))
 
           Remove-Item osgb2tiles-win64.zip -ErrorAction SilentlyContinue
-          Compress-Archive -Path "$dist\*" -DestinationPath "osgb2tiles-win64.zip" -CompressionLevel Optimal
+          Compress-Archive -Path "$dist\*" -DestinationPath 'osgb2tiles-win64.zip' -CompressionLevel Optimal
           $hash = (Get-FileHash osgb2tiles-win64.zip -Algorithm SHA256).Hash
           "$hash  osgb2tiles-win64.zip" | Set-Content osgb2tiles-win64.zip.sha256 -Encoding ASCII
-          Get-Item osgb2tiles-win64.zip | ForEach-Object { "zip: {0:N1} MB" -f ($_.Length / 1MB) }
+          Get-Item osgb2tiles-win64.zip | ForEach-Object { 'zip: {0:N1} MB' -f ($_.Length / 1MB) }
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
@@ -178,8 +198,8 @@ jobs:
           } else {
             gh release edit $tag --title "$title" --notes "$notes"
           }
-          if ($LASTEXITCODE -ne 0) { throw "创建/编辑 Release 失败" }
+          if ($LASTEXITCODE -ne 0) { throw '创建/编辑 Release 失败' }
 
           gh release upload $tag osgb2tiles-win64.zip osgb2tiles-win64.zip.sha256 --clobber
-          if ($LASTEXITCODE -ne 0) { throw "上传 Release 附件失败" }
+          if ($LASTEXITCODE -ne 0) { throw '上传 Release 附件失败' }
           Write-Host "已更新 Release: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$tag"
