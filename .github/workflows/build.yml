@@ -28,11 +28,6 @@ jobs:
     permissions:
       contents: write
 
-    env:
-      # 二进制缓存放在 runner 临时盘，随 actions/cache 一起保存/恢复
-      VCPKG_BINARY_CACHE: ${{ runner.temp }}\vcpkg-binary-cache
-      VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}\vcpkg-binary-cache,readwrite
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,14 +50,17 @@ jobs:
       - name: 恢复 vcpkg 二进制缓存
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}\vcpkg-binary-cache
-          key: vcpkg-${{ env.VCPKG_BASELINE }}-${{ env.VCPKG_TRIPLET }}-${{ hashFiles('vcpkg.json') }}
+          path: ${{ runner.temp }}/vcpkg-binary-cache
+          # 注意：steps.with 里不用 env 上下文，baseline 直接写死（与 vcpkg.json 一致）
+          key: vcpkg-2b79905aad2ce7189465c685f90636347f3ba767-x64-windows-${{ hashFiles('vcpkg.json') }}
           restore-keys: |
-            vcpkg-${{ env.VCPKG_BASELINE }}-${{ env.VCPKG_TRIPLET }}-
+            vcpkg-2b79905aad2ce7189465c685f90636347f3ba767-x64-windows-
 
       # 用 vcpkg.json 里固定的 baseline 提交，保证依赖版本与本机一致
       - name: 准备 vcpkg（固定 baseline）
         shell: pwsh
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}/vcpkg-binary-cache,readwrite
         run: |
           $root = "$env:RUNNER_TEMP\vcpkg-src"
           if (-not (Test-Path "$root\.git")) {
@@ -76,11 +74,13 @@ jobs:
           & "$root\bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw "bootstrap-vcpkg 失败" }
           "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          New-Item -ItemType Directory -Force -Path $env:VCPKG_BINARY_CACHE | Out-Null
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\vcpkg-binary-cache" | Out-Null
           & "$root\vcpkg.exe" version
 
       - name: CMake 配置（vcpkg manifest 模式）
         shell: pwsh
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}/vcpkg-binary-cache,readwrite
         run: |
           cmake -S . -B build -G "NMake Makefiles" `
             -DCMAKE_BUILD_TYPE=Release `
