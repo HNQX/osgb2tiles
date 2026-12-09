@@ -1,0 +1,120 @@
+# =========================
+# Build output
+# =========================
+build/
+dist/
+*.exe
+*.dll
+*.lib
+*.obj
+*.pdb
+*.ilk
+*.exp
+
+# =========================
+# Dependency & cache
+# =========================
+vcpkg_installed/
+__pycache__/
+*.pyc
+
+# =========================
+# Archives (test data etc.)
+# =========================
+*.zip
+*.rar
+*.7z
+*.tar.gz
+
+# =========================
+# Logs & debug files
+# =========================
+*.log
+build_log.txt
+build_output.txt
+sash_debug.txt
+viewer_debug.log
+sha.txt
+
+# =========================
+# Backup files
+# =========================
+*.bak
+
+# =========================
+# IDE / Editor
+# =========================
+.vs/
+.vscode/
+*.suo
+*.user
+*.sln.docstates
+.idea/
+
+# =========================
+# Config (contains local paths)
+# =========================
+osgb2tiles_config.json
+config.json
+
+# =========================
+# Binary assets (not source)
+# =========================
+osgb2tiles_gui.exe
+osgb2tiles.exe
+osgb_viewer.exe
+
+# =========================
+# Runtime generated
+# =========================
+viewer.html
+
+# =========================
+# Vendored libraries (large)
+# =========================
+cesium/
+
+# =========================
+# Agent / IDE
+# =========================
+.gemini/
+.agents/
+
+# =========================
+# Temp / test
+# =========================
+test_*.obj
+*.tmp
+
+# =========================
+# Fix / patch / helper scripts (not core source)
+# =========================
+fix_*.py
+patch_*.py
+gui_patch.py
+make_icon.py
+verify_quadtree.py
+*.spec
+
+# =========================
+# OS generated
+# =========================
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# =========================
+# InnoSetup output
+# =========================
+Output/
+
+# =========================
+# CI / 本地构建杂项（本分支追加）
+# =========================
+build-new/
+_cfgtest/
+vcpkg_cache/
+vcpkg-binary-cache/
+osgb2tiles-win64.zip
+*.sha256
+清单*.txt

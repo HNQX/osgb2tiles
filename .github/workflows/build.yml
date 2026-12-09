@@ -1,0 +1,185 @@
+name: Windows Build & Release
+
+# 触发方式：
+#   * 推送到 main          -> 编译 + 更新滚动 Release（latest 标签）
+#   * 打 v* 标签           -> 编译 + 更新滚动 Release
+#   * 手动 workflow_dispatch -> 编译 + 更新滚动 Release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+# 同一分支的多次推送：后来的取消前面的（标签构建和手动构建则排队跑完）
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  # vcpkg.json 里 builtin-baseline 固定到的 vcpkg 提交，务必与 vcpkg.json 保持一致
+  VCPKG_BASELINE: 2b79905aad2ce7189465c685f90636347f3ba767
+  VCPKG_TRIPLET: x64-windows
+
+jobs:
+  windows:
+    name: Windows x64 (MSVC + vcpkg)
+    runs-on: windows-latest
+    timeout-minutes: 300
+    permissions:
+      contents: write
+
+    env:
+      # 二进制缓存放在 runner 临时盘，随 actions/cache 一起保存/恢复
+      VCPKG_BINARY_CACHE: ${{ runner.temp }}\vcpkg-binary-cache
+      VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}\vcpkg-binary-cache,readwrite
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 环境信息
+        shell: pwsh
+        run: |
+          cmake --version | Select-Object -First 1
+          git --version
+          Write-Host "workspace = $env:GITHUB_WORKSPACE"
+          Get-PSDrive C, D -ErrorAction SilentlyContinue | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}} -AutoSize
+
+      # 让 cl.exe / nmake / link.exe 进入 PATH（等价于 vcvars64.bat）
+      - name: 准备 MSVC x64 环境
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # vcpkg 二进制包缓存：命中后不再重复编译 gdal / osg / ktx 等重库
+      - name: 恢复 vcpkg 二进制缓存
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\vcpkg-binary-cache
+          key: vcpkg-${{ env.VCPKG_BASELINE }}-${{ env.VCPKG_TRIPLET }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ env.VCPKG_BASELINE }}-${{ env.VCPKG_TRIPLET }}-
+
+      # 用 vcpkg.json 里固定的 baseline 提交，保证依赖版本与本机一致
+      - name: 准备 vcpkg（固定 baseline）
+        shell: pwsh
+        run: |
+          $root = "$env:RUNNER_TEMP\vcpkg-src"
+          if (-not (Test-Path "$root\.git")) {
+            New-Item -ItemType Directory -Force -Path $root | Out-Null
+            git -C $root init -q
+            git -C $root remote add origin https://github.com/microsoft/vcpkg.git
+          }
+          git -C $root fetch -q --depth 1 origin $env:VCPKG_BASELINE
+          if ($LASTEXITCODE -ne 0) { throw "git fetch $env:VCPKG_BASELINE 失败" }
+          git -C $root checkout -q --force FETCH_HEAD
+          & "$root\bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw "bootstrap-vcpkg 失败" }
+          "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_BINARY_CACHE | Out-Null
+          & "$root\vcpkg.exe" version
+
+      - name: CMake 配置（vcpkg manifest 模式）
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "NMake Makefiles" `
+            -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=$env:VCPKG_TRIPLET `
+            -DVCPKG_INSTALLED_DIR="$($PWD.Path)\build\vcpkg_installed"
+          if ($LASTEXITCODE -ne 0) { throw "CMake 配置失败" }
+
+      - name: 编译
+        shell: pwsh
+        run: |
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          cmake --build build
+          if ($LASTEXITCODE -ne 0) { throw "编译失败" }
+          $sw.Stop()
+          Write-Host ("编译耗时 {0:N1} 分钟" -f $sw.Elapsed.TotalMinutes)
+          Get-ChildItem build\bin -File | Where-Object Extension -eq '.exe' |
+            ForEach-Object { "{0}  {1} 字节" -f $_.Name, $_.Length }
+
+      - name: 冒烟测试（--help / 依赖自检）
+        shell: pwsh
+        run: |
+          $exe = "build\bin\osgb2tiles.exe"
+          if (-not (Test-Path $exe)) { throw "未生成 $exe" }
+          & $exe --help | Select-Object -First 5
+          if ($LASTEXITCODE -ne 0) { throw "--help 返回失败" }
+          foreach ($p in @('build\bin\proj\proj.db')) {
+            if (-not (Test-Path $p)) { throw "缺少运行期数据：$p" }
+          }
+          $plugins = Get-ChildItem build\bin -Directory -Filter 'osgPlugins-*'
+          if (-not $plugins) { throw "缺少 osgPlugins-* 目录" }
+          Write-Host "OSG 插件目录: $($plugins.Name)（$((Get-ChildItem $plugins[0].FullName -File).Count) 个文件）"
+
+      - name: 打包
+        shell: pwsh
+        run: |
+          $dist = "dist\osgb2tiles-win64"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "build\bin\*" $dist -Recurse -Force
+          Copy-Item "gui\*" $dist -Force
+          Copy-Item "docs\使用说明.md" $dist -Force
+          Copy-Item "osgb2tiles_gui.py" $dist -Force -ErrorAction SilentlyContinue
+
+          $info = @(
+            ("构建时间 : {0}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
+            ("提交     : {0}" -f $env:GITHUB_SHA)
+            ("分支/标签: {0}" -f $env:GITHUB_REF_NAME)
+            ("运行记录 : {0}/{1}/actions/runs/{2}" -f $env:GITHUB_SERVER_URL, $env:GITHUB_REPOSITORY, $env:GITHUB_RUN_ID)
+            ("编译器   : MSVC x64 (GitHub Actions windows-latest)")
+          )
+          $info | Set-Content "$dist\BUILD-INFO.txt" -Encoding UTF8
+
+          $files = Get-ChildItem $dist -Recurse -File
+          Write-Host ("打包 {0} 个文件，{1:N1} MB" -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB))
+
+          Remove-Item osgb2tiles-win64.zip -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$dist\*" -DestinationPath "osgb2tiles-win64.zip" -CompressionLevel Optimal
+          $hash = (Get-FileHash osgb2tiles-win64.zip -Algorithm SHA256).Hash
+          "$hash  osgb2tiles-win64.zip" | Set-Content osgb2tiles-win64.zip.sha256 -Encoding ASCII
+          Get-Item osgb2tiles-win64.zip | ForEach-Object { "zip: {0:N1} MB" -f ($_.Length / 1MB) }
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: osgb2tiles-win64
+          path: |
+            osgb2tiles-win64.zip
+            osgb2tiles-win64.zip.sha256
+          retention-days: 30
+
+      - name: 更新滚动 Release（latest）
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'latest'
+          $title = 'osgb2tiles Windows x64 — 构建 {0} ({1})' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), $env:GITHUB_SHA.Substring(0, 7)
+          $notes = @(
+            'Windows x64 免安装版，由 GitHub Actions 自动编译并打包。'
+            ''
+            ('- 提交: `{0}`' -f $env:GITHUB_SHA)
+            ('- 运行记录: {0}/{1}/actions/runs/{2}' -f $env:GITHUB_SERVER_URL, $env:GITHUB_REPOSITORY, $env:GITHUB_RUN_ID)
+            ('- 编译器: MSVC x64 / 依赖: vcpkg baseline `{0}`' -f $env:VCPKG_BASELINE)
+            '- 校验: 下载后对比 osgb2tiles-win64.zip.sha256'
+            ''
+            '解压后双击 `Osgb2TilesGUI.exe` 运行，或命令行调用 `osgb2tiles.exe`。'
+            ''
+            '本 Release 由每次推送自动覆盖更新，固定下载地址不变。'
+          ) -join "`n"
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --target main --prerelease --title "$title" --notes "$notes"
+          } else {
+            gh release edit $tag --title "$title" --notes "$notes"
+          }
+          if ($LASTEXITCODE -ne 0) { throw "创建/编辑 Release 失败" }
+
+          gh release upload $tag osgb2tiles-win64.zip osgb2tiles-win64.zip.sha256 --clobber
+          if ($LASTEXITCODE -ne 0) { throw "上传 Release 附件失败" }
+          Write-Host "已更新 Release: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$tag"

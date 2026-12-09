@@ -1,0 +1,28 @@
+{
+  "name": "osgb2tiles",
+  "version": "1.0.0",
+  "description": "OSGB to 3D Tiles converter",
+  "builtin-baseline": "2b79905aad2ce7189465c685f90636347f3ba767",
+  "dependencies": [
+    {
+      "name": "osg",
+      "features": [
+        "plugins"
+      ]
+    },
+    {
+      "name": "gdal",
+      "features": [
+        "tools"
+      ]
+    },
+    "tinygltf",
+    "nlohmann-json",
+    "meshoptimizer",
+    "draco",
+    "stb",
+    "cxxopts",
+    "libwebp",
+    "ktx"
+  ]
+}
