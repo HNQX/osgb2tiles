@@ -39,9 +39,9 @@
 
 ## 产物与下载地址
 
-- Release 页：`https://github.com/<owner>/<repo>/releases/tag/latest`
+- Release 页：`https://github.com/HNQX/osgb2tiles/releases/tag/latest`
 - 固定下载链接（每次推送覆盖，地址不变）：
-  `https://github.com/<owner>/<repo>/releases/latest/download/osgb2tiles-win64.zip`
+  `https://github.com/HNQX/osgb2tiles/releases/latest/download/osgb2tiles-win64.zip`
 - 校验：同页 `osgb2tiles-win64.zip.sha256`。
 - 每次运行的临时产物：Actions → 该次运行 → Artifacts（30 天）。
 

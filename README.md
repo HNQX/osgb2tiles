@@ -5,7 +5,7 @@
 > - 🔧 修复 `--format glb` 却请求 `.b3dm` 的路径 bug
 > - 🔧 修复**中文路径**（数据/输出目录）导致的 `file not found` 与 `总转换节点: 0`
 > - 🤖 GitHub Actions 自动编译：**每次推送到 `main` 自动更新 `latest` Release**
->   固定下载：`https://github.com/<owner>/<repo>/releases/latest/download/osgb2tiles-win64.zip`
+>   固定下载：`https://github.com/HNQX/osgb2tiles/releases/latest/download/osgb2tiles-win64.zip`
 > - 📦 可移植离线编译包（源码 + 精简 vcpkg + 预编译依赖，不联网即可编译）
 >
 > 文档：[使用说明](docs/使用说明.md) · [Windows 编译](docs/BUILD_WINDOWS.md) · [依赖清单](docs/DEPENDENCIES.md) · [CI](docs/CI.md) · [中文路径](docs/中文路径说明.md) · [变更记录](docs/CHANGELOG.md)
