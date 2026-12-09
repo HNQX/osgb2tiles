@@ -1,4 +1,6 @@
-> **本仓库分支说明（Windows 构建分支）**
+> **本仓库分支说明（Windows 构建分支）** — https://github.com/HNQX/osgb2tiles
+>
+> [![Windows Build](https://github.com/HNQX/osgb2tiles/actions/workflows/build.yml/badge.svg)](https://github.com/HNQX/osgb2tiles/actions/workflows/build.yml)
 >
 > 这是 [VillageMoonlight/OSGB-3DTiles](https://github.com/VillageMoonlight/OSGB-3DTiles)（MIT）的 Windows 专用衍生分支，在上游基础上增加：
 >

@@ -23,7 +23,7 @@
    ```
 4. `actions/cache@v4` 缓存 vcpkg **二进制包**（`VCPKG_BINARY_SOURCES=clear;files,...`）。
    命中缓存时 gdal / osg / ktx 等不再重编。
-5. CMake 配置（NMake Makefiles, Release）→ `cmake --build` → 冒烟测试（`--help`、`proj.db`、`osgPlugins-*`）。
+5. CMake 配置（**Ninja** + Release，runner 自带；不用 NMake 以免与多配置输出目录冲突）→ `cmake --build` → 冒烟测试（`--help`、`proj.db`、`osgPlugins-*`）。
 6. 打包 `build\bin` + `gui\` + `docs\使用说明.md` → `osgb2tiles-win64.zip` + `.sha256`。
 7. `actions/upload-artifact@v4` 保留 30 天；`gh release` 更新 `latest`（标题带时间与提交号，附件 `--clobber` 覆盖）。
 
@@ -31,9 +31,9 @@
 
 | 场景 | 耗时 |
 |---|---|
-| 首次（冷缓存） | 60–90 分钟（gdal + osg + ktx + draco 全量编译） |
+| 首次（冷缓存） | 60–90 分钟（vcpkg 首次要编 gdal + osg + ktx + draco） |
 | 之后（命中二进制缓存） | 5–10 分钟 |
-| 只改业务源码 | 3–5 分钟（依赖走缓存 + ccache 无，NMake 增量不跨运行） |
+| 只改业务源码 | 3–5 分钟（依赖走缓存；不同运行之间无增量，每次全量重编业务代码） |
 
 > 依赖未变时请**不要改动 `vcpkg.json`**：缓存 key 由 `hashFiles('vcpkg.json')` 计算，一改就冷编译。
 
@@ -56,8 +56,16 @@
 | 阶段 | 现象 | 处理 |
 |---|---|---|
 | vcpkg 准备 | `git fetch ... 失败` | baseline 提交号与 `vcpkg.json` 不一致，或网络抖动，重跑 |
+| 配置 | `error: Invalid triplet name` | PowerShell 里 `-DNAME=$env:X` 未加引号导致变量不展开，务必用引号包住整个参数 |
 | 配置 | `vcpkg install` 报 port 编译失败 | 看日志定位具体 port；可临时 `-DVCPKG_BINARY_SOURCES=clear` 重试 |
 | 配置 | `find_package(OpenSceneGraph)` 失败 | vcpkg 安装未完成，检查配置步骤是否提前退出 |
-| 编译 | `nmake` fatal error | 见 [BUILD_WINDOWS.md](BUILD_WINDOWS.md) 常见坑 |
+| 编译 | ninja 报错 | 见 BUILD_WINDOWS.md 常见坑 |
 | 打包 | `Compress-Archive` 报路径过长 | 已用 `dist\osgb2tiles-win64` 短路径，若改目录名请保持短 |
 | 发布 | `gh release ...` 403 | 确认 job 有 `permissions: contents: write` |
+
+## 运行环境
+
+- `runs-on: windows-2022`（**不要用 `windows-latest`**：现在会落到 VS2026 预览镜像，vcpkg baseline 与 MSVC 14.5x 组合未经验证）。
+- 生成器用 **Ninja**：单配置，`CMAKE_RUNTIME_OUTPUT_DIRECTORY=build/bin` 直接生效；
+  换成 "Visual Studio 17 2022" 多配置时产物会跑到 `build/bin/Release`，与本项目的部署规则（把插件/proj 拷到 `build/bin`）不一致。
+- 两个并行构建会互相取消（`concurrency.cancel-in-progress`），改完文档别急着连推，等当前构建跑完。
