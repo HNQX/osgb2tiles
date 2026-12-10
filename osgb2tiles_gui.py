@@ -236,7 +236,7 @@ class App(tk.Tk):
         self.v_rx,self.v_ry,self.v_rz=[tk.StringVar(value="0.0") for _ in range(3)]
         self.v_sc=tk.StringVar(value="0.0")
         self.v_7p_result=tk.StringVar(value="")
-        self.v_fmt=tk.StringVar(value="b3dm"); self.v_thr=tk.StringVar(value="4")
+        self.v_fmt=tk.StringVar(value="b3dm"); self.v_thr=tk.StringVar(value="0")  # 0 = 自动（用满所有核）
         self.v_sim=tk.BooleanVar(value=False); self.v_srt=tk.DoubleVar(value=0.5)
         self.v_tex=tk.StringVar(value="ktx2"); self.v_tsz=tk.StringVar(value="2048")
         self.v_jq=tk.StringVar(value="85"); self.v_wq=tk.StringVar(value="80"); self.v_wl=tk.BooleanVar(value=False)
@@ -338,7 +338,8 @@ class App(tk.Tk):
         for f in ("b3dm","glb"):
             tk.Radiobutton(r1,text=f,variable=self.v_fmt,value=f,bg=BG2,fg=FG,selectcolor=SURF,activebackground=BG2,font=("Microsoft YaHei UI",9)).pack(side="left",padx=5)
         L(r1,"   线程数:",fg=BLU).pack(side="left")
-        CB(r1,self.v_thr,["1","2","4","8","12","16"],w=4).pack(side="left",padx=4)
+        CB(r1,self.v_thr,["0","1","2","4","8","12","16"],w=4).pack(side="left",padx=4)
+        L(r1,"(0=自动)",fg=FGM,sz=8).pack(side="left")
         C(r1,"  详细日志",self.v_vrb).pack(side="left",padx=12)
         # 行2：网格简化
         r2=tk.Frame(of,bg=BG2); r2.pack(fill="x",pady=(0,6))
@@ -357,6 +358,7 @@ class App(tk.Tk):
         # 行4：纹理参数（动态）
         self._rtex=tk.Frame(of,bg=BG2); self._rtex.pack(fill="x",pady=(0,2))
         self.v_tex.trace_add("write",lambda *_:self._upd_tex())
+        self.v_ktx2_mode.trace_add("write",lambda *_:self._upd_tex())  # ETC1S/UASTC 提示随选择刷新
         self._upd_tex()
         # 行5：Draco 几何压缩
         r5=tk.Frame(of,bg=BG2); r5.pack(fill="x",pady=(0,2))
@@ -473,6 +475,10 @@ class App(tk.Tk):
             L(a,"KTX2 压缩模式:",fg=BLU).pack(side="left")
             CB(a,self.v_ktx2_mode,["etc1s","uastc"],w=8).pack(side="left",padx=4)
             L(a,"(OSGB倒影采样=ETC1S，BIM精模=UASTC)",fg=FGM).pack(side="left")
+            tip=("ETC1S 体积最小但编码最慢（330MB 数据约 33 分钟）；追求速度请改用 jpg/webp"
+                 if self.v_ktx2_mode.get()!="uastc" else
+                 "UASTC 编码快、体积较大（自动 zstd 二次压缩）")
+            L(self._rtex,tip,fg=YLW,sz=8).pack(anchor="w")
             # 行二：压缩级别
             b=tk.Frame(self._rtex,bg=BG2); b.pack(fill="x",pady=(0,2))
             L(b,"压缩质量:",fg=BLU).pack(side="left")
@@ -667,7 +673,7 @@ class App(tk.Tk):
             with open(path,encoding="utf-8") as f: c=json.load(f)
             self.v_in.set(c.get("inputPath","")); self.v_out.set(c.get("outputPath",""))
             self.v_lon.set(str(c.get("longitude",0))); self.v_lat.set(str(c.get("latitude",0))); self.v_alt.set(str(c.get("height",0)))
-            self.v_fmt.set(c.get("tileFormat","b3dm")); self.v_thr.set(str(c.get("threads",4)))
+            self.v_fmt.set(c.get("tileFormat","b3dm")); self.v_thr.set(str(c.get("threads",0)))
             self.v_sim.set(c.get("simplifyMesh",False)); self.v_srt.set(c.get("simplifyRatio",0.5))
             self.v_tex.set(c.get("textureFormat","ktx2")); self.v_tsz.set(str(c.get("maxTextureSize",2048)))
             self.v_ktx2_mode.set(c.get("ktx2Mode","etc1s"))
@@ -722,7 +728,7 @@ class App(tk.Tk):
             cmd.extend(["--geo-error",str(cfg.get("geometricErrorScale",0.5))])
         cmd.extend(["--merge-level", str(cfg.get("mergeLevel", -1))])
         if cfg.get("mergeRoot"): cmd.append("--merge-root")
-        cmd.append("--verbose")  # 始终开启详细日志（调试阶段）
+        if cfg.get("verbose"): cmd.append("--verbose")  # 详细日志由用户勾选控制（默认关闭，避免大量 DEBUG 输出拖慢转换）
         self._log_msg(f"\n{'═'*46}\n开始转换\n命令: {' '.join(cmd)}\n{'═'*46}\n","hd")
         self._set_stat("⏳ 转换中…"); self._prog.configure(mode="indeterminate"); self._prog.start(12)
         self._running=True

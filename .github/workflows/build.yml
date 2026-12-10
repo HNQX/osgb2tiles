@@ -194,9 +194,12 @@ jobs:
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --target main --prerelease --title "$title" --notes "$notes"
+            # 注意：不能加 --prerelease。标记为 pre-release 的 Release 不会出现在
+            # /releases/latest 里，导致 README 里写死的固定下载地址 404。
+            gh release create $tag --target main --latest --title "$title" --notes "$notes"
           } else {
-            gh release edit $tag --title "$title" --notes "$notes"
+            # --prerelease=false：把历史版本遗留的 pre-release 标记纠正回来
+            gh release edit $tag --latest --prerelease=false --title "$title" --notes "$notes"
           }
           if ($LASTEXITCODE -ne 0) { throw '创建/编辑 Release 失败' }
 

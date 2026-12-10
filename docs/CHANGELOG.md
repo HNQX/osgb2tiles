@@ -1,5 +1,38 @@
 # 变更记录
 
+## 性能优化：转换速度（本分支）
+
+### 修复：KTX2 / ETC1S 编码被全局锁串行化（最大瓶颈）
+
+- 旧实现 `TextureProcessor::encodeKtx2Raw()` 用一把 `static std::mutex` 把所有
+  ETC1S 编码串行化，**`--threads` 对纹理压缩完全无效**（N 线程里只有 1 个在干活）。
+- 现在改为「并发度 = 线程数」的计数信号量（`ConcurrencyLimiter`）：既保留并行，
+  又不会超订 CPU；单张纹理内部 `threadCount` 固定为 1（ETC1S）/ 2（UASTC），
+  避免“外层 N × 内层 N”的线程抢占。
+
+### 修复：每个 `.osgb` 被完整解析两次
+
+- 旧 `processBlock()` 先 `buildOsgbTree()` 递归 `readNodeFile` 整棵树（只为拿 bbox
+  和 PagedLOD 子引用），随后 reader 线程又读一遍同一个文件。
+- 现在合并为一次读取：Stage1 读取线程同时产出瓦片树结构和转换作业（同一份
+  `osg::Node` 直接交给 Stage2），并用 `subtreeCache` 去重（PagedLOD 是 DAG，同一
+  子文件常被多个父节点引用）。`buildOsgbTree()` 已删除。
+
+### 修复：GUI 无条件加 `--verbose`
+
+- `osgb2tiles_gui.py` 原来固定拼 `--verbose`，每个节点都刷 DEBUG 日志，且经 Python
+  逐行读管道。现在改为跟随界面“详细日志”勾选项（默认关闭）。
+- `gui/Osgb2TilesGUI.ps1`（另一套 PowerShell 界面）同理：`$chkVerbose.Checked`
+  默认值从 `$true` 改为 `$false`。
+
+### 其他
+
+- GUI 线程数默认值改为 `0`（自动 = 用满所有核），下拉框新增 `0` 选项。
+  `gui/Osgb2TilesGUI.ps1` 的 `numThreads` 取值范围也改为 `0-64`，默认 `0`。
+- KTX2 面板增加 ETC1S/UASTC 速度提示，切换模式即时刷新。
+
+---
+
 ## v2.1-fork（本分支）
 
 基于上游 `VillageMoonlight/OSGB-3DTiles` v2.1（MIT，见 `LICENSE`）的 Windows 分支，聚焦"能编译、能跑、中文不出错"。

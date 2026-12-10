@@ -93,8 +93,8 @@ function New-Num([decimal]$val, [decimal]$min, [decimal]$max, [int]$x, [int]$y, 
     return $n
 }
 
-$lblThread = New-Label '线程数' 14 30 56
-$numThreads = New-Num 8 1 64 74 28 66
+$lblThread = New-Label '线程数(0=自动)' 14 30 76
+$numThreads = New-Num 0 0 64 94 28 56
 $lblFormat = New-Label '输出格式' 14 60 56
 $cmbFormat = New-Object System.Windows.Forms.ComboBox
 $cmbFormat.Location = New-Object System.Drawing.Point(74, 58)
@@ -119,7 +119,8 @@ $chkVerbose = New-Object System.Windows.Forms.CheckBox
 $chkVerbose.Text = '显示详细日志'
 $chkVerbose.Location = New-Object System.Drawing.Point(14, 150)
 $chkVerbose.Size = New-Object System.Drawing.Size(160, 22)
-$chkVerbose.Checked = $true
+# 默认关闭：每个瓦片一行 DEBUG 日志会明显拖慢转换（需要排查时再勾选）
+$chkVerbose.Checked = $false
 
 $chkTex = New-Object System.Windows.Forms.CheckBox
 $chkTex.Text = '纹理压缩'

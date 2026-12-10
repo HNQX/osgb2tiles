@@ -21,7 +21,7 @@
 #include "ThreadPool.h"
 #include "TilesetBuilder.h"
 #include "TopLevelMerger.h"
-#include "WinUtils.h" // toShortPath()：解决 osgDB 不支持中文路径的问题
+#include "WinUtils.h" // 注意：中文路径处理已下移到 OsgbReader（内部调用 toShortPath），main.cpp 无需再用。
 
 #include <cxxopts.hpp>
 #include <nlohmann/json.hpp>
@@ -32,6 +32,8 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <set>
+#include <map>
 #include <osg/LOD>
 #include <osg/MatrixTransform>
 #include <osg/Node>
@@ -185,57 +187,6 @@ static void collectPagedLODChildren(osg::Node *root, const std::string &baseDir,
       collectPagedLODChildren(grp->getChild(i), baseDir, childPaths, geoError);
     }
   }
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// 递归构建 OsgbNode 树（只读 .osgb 文件头，获取 bbox 和子引用）
-// ────────────────────────────────────────────────────────────────────────────
-static OsgbNode buildOsgbTree(const std::string &osgbPath, int maxDepth = 30) {
-  OsgbNode node;
-  node.osgbPath = osgbPath;
-  node.nodeId = fs::path(osgbPath).stem().string();
-  node.geometricError = 0.0;
-
-  if (!fs::exists(osgbPath))
-    return node;
-
-  // 中文路径修复：仅当路径含非 ASCII 字符（中文等）时才转为 8.3 短路径
-  // 注意：对 ASCII 路径（即使含 + 等特殊字符）勿转短路径，否则 osgDB
-  // 内部子引用解析会失败
-  auto needsShortPath = [](const std::string &p) {
-    for (unsigned char c : p)
-      if (c > 127)
-        return true;
-    return false;
-  };
-  std::string osgbPathForOSG =
-      needsShortPath(osgbPath) ? toShortPath(osgbPath) : osgbPath;
-  osg::ref_ptr<osg::Node> osgNode = osgDB::readNodeFile(osgbPathForOSG);
-  if (!osgNode.valid())
-    return node;
-
-  // BoundingBox
-  osg::BoundingSphere bs = osgNode->getBound();
-  if (bs.valid()) {
-    float r = bs.radius();
-    node.bbox._min = osg::Vec3f(bs.center() - osg::Vec3f(r, r, r));
-    node.bbox._max = osg::Vec3f(bs.center() + osg::Vec3f(r, r, r));
-  }
-
-  // 收集子引用
-  std::string baseDir = osgDB::getFilePath(osgbPath);
-  std::vector<std::string> childPaths;
-  collectPagedLODChildren(osgNode.get(), baseDir, childPaths,
-                          node.geometricError);
-
-  // 递归构建子树
-  if (maxDepth > 0) {
-    for (const auto &cp : childPaths) {
-      node.children.push_back(buildOsgbTree(cp, maxDepth - 1));
-    }
-  }
-
-  return node;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -446,23 +397,17 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
 
   result.blockTilesetRelPath = "Data/" + blockDirName + "/tileset.json";
 
-  // 1. 构建 PagedLOD 树
+  // 1. PagedLOD 树 + 几何转换（统一在一个读取线程内完成）
+  //    旧实现先 buildOsgbTree() 把整棵树 readNodeFile 一遍（只为拿 bbox
+  //    和子引用），随后 reader 线程又读一遍同一个文件——每个 .osgb 被完整
+  //    解析两次。现在合并为单次读取：树结构和转换作业来自同一个 osg::Node。
   LOG_DEBUG("Building PagedLOD tree for: " + blockName);
-  OsgbNode tree = buildOsgbTree(rootOsgbPath);
-  result.bbox = tree.bbox;
+  OsgbNode tree;
+  tree.osgbPath = rootOsgbPath;
+  tree.nodeId = fs::path(rootOsgbPath).stem().string();
 
-  // 2. 收集树中所有节点的 osgbPath（DFS）
-  std::vector<std::string> allOsgbPaths;
-  std::function<void(const OsgbNode &)> collectAllPaths;
-  collectAllPaths = [&](const OsgbNode &n) {
-    allOsgbPaths.push_back(n.osgbPath);
-    for (const auto &c : n.children)
-      collectAllPaths(c);
-  };
-  collectAllPaths(tree);
-
-  LOG_DEBUG("  Found " + std::to_string(allOsgbPaths.size()) +
-            " nodes in tree");
+  // 2. 瓦片树与转换作业在同一读取线程内产生（见 Stage1），
+  //    不再预先 DFS 收集路径再重复解析。
 
   // 3. Three-stage pipeline:
   //   Stage1: 1 std::thread  - osgDB::readNodeFile (OSG global lock, serial)
@@ -480,19 +425,70 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
   BoundedQueue<NodeItem> nodeQueue(numWorkers * 2);
   BoundedQueue<WorkItem> workQueue(numWorkers * 3);
 
-  // Stage1: Reader single thread, only osgDB::readNodeFile
+  // Stage1: Reader single thread —— 一次读取，同时产出瓦片树 + 转换作业
   std::thread readerThread([&]() {
     OsgbReader reader1(cfg.verbose);
-    for (const auto &osgbPath : allOsgbPaths) {
-      if (!fs::exists(osgbPath))
-        continue;
-      auto osgNode = reader1.readFile(osgbPath);
-      if (osgNode.valid()) {
-        std::string stem = fs::path(osgbPath).stem().string();
-        nodeQueue.push(NodeItem{std::move(osgNode), osgbPath,
-                                blockOutDir + "/" + stem + ext});
+    std::set<std::string> emitted; // 单线程内去重（同一子文件可能被多次引用）
+    // 已构建过的子树缓存：PagedLOD 树是 DAG，同一子文件常被多个父节点引用，
+    // 缓存后每个 .osgb 只解析一次（包含 bbox / geometricError / children）。
+    std::map<std::string, OsgbNode> subtreeCache;
+    std::set<std::string> visiting; // 防环形引用（A→B→A）无限递归
+
+    std::function<OsgbNode(const std::string &, int)> loadSubtree;
+    loadSubtree = [&](const std::string &osgbPath, int depth) -> OsgbNode {
+      auto cached = subtreeCache.find(osgbPath);
+      if (cached != subtreeCache.end())
+        return cached->second;
+
+      OsgbNode node;
+      node.osgbPath = osgbPath;
+      node.nodeId = fs::path(osgbPath).stem().string();
+      node.geometricError = 0.0;
+      if (visiting.count(osgbPath))
+        return node; // 环形引用：返回无子节点的浅拷贝，与旧 maxDepth 行为一致
+      visiting.insert(osgbPath);
+      if (!fs::exists(osgbPath)) {
+        visiting.erase(osgbPath);
+        return node;
       }
-    }
+
+      auto osgNode = reader1.readFile(osgbPath);
+      if (!osgNode.valid()) {
+        visiting.erase(osgbPath);
+        return node;
+      }
+
+      // BoundingBox（与旧 buildOsgbTree 一致）
+      osg::BoundingSphere bs = osgNode->getBound();
+      if (bs.valid()) {
+        float r = bs.radius();
+        node.bbox._min = osg::Vec3f(bs.center() - osg::Vec3f(r, r, r));
+        node.bbox._max = osg::Vec3f(bs.center() + osg::Vec3f(r, r, r));
+      }
+
+      // 子引用 + geometricError
+      std::vector<std::string> childPaths;
+      collectPagedLODChildren(osgNode.get(),
+                              osgDB::getFilePath(osgbPath), childPaths,
+                              node.geometricError);
+
+      // 交给 Stage2 转换（同一份 osg::Node，不再重新读取）
+      if (emitted.insert(osgbPath).second) {
+        nodeQueue.push(
+            NodeItem{std::move(osgNode), osgbPath,
+                     blockOutDir + "/" + node.nodeId + ext});
+      }
+
+      if (depth > 0) {
+        for (const auto &cp : childPaths)
+          node.children.push_back(loadSubtree(cp, depth - 1));
+      }
+      subtreeCache.emplace(osgbPath, node);
+      visiting.erase(osgbPath);
+      return node;
+    };
+
+    tree = loadSubtree(rootOsgbPath, 30);
     nodeQueue.setDone();
   });
 
@@ -542,6 +538,8 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
   workQueue.setDone();
   for (auto &f : workerFuts)
     f.get();
+
+  result.bbox = tree.bbox;
 
   totalConverted += ok;
 

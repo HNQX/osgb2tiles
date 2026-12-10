@@ -32,10 +32,56 @@
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
+#include <condition_variable>
 #include <mutex>
 #include <thread>
 
 namespace fs = std::filesystem;
+
+namespace {
+// ── 并发闸门 ──────────────────────────────────────────────────────────
+// 转换流水线里 Stage2（几何/纹理抽取）与 Stage3（编码/写盘）各自有 N 个
+// 线程，合计 2N。Basis 压缩是纯 CPU 密集任务，若不加限制就会超订 CPU，
+// 反而变慢。这里用一个简单信号量把同时在跑的 KTX2 编码数封顶到 N。
+// 相比旧实现的“全局互斥锁”（并发度=1），这保留了 --threads 的并行能力。
+class ConcurrencyLimiter {
+public:
+  explicit ConcurrencyLimiter(unsigned capacity)
+      : capacity_(capacity == 0 ? 1u : capacity) {}
+
+  void acquire() {
+    std::unique_lock<std::mutex> lk(m_);
+    cv_.wait(lk, [this] { return active_ < capacity_; });
+    ++active_;
+  }
+
+  void release() {
+    {
+      std::lock_guard<std::mutex> lk(m_);
+      --active_;
+    }
+    cv_.notify_one();
+  }
+
+private:
+  unsigned capacity_;
+  unsigned active_ = 0;
+  std::mutex m_;
+  std::condition_variable cv_;
+};
+
+// RAII 守卫：离开作用域自动释放配额
+class LimiterGuard {
+public:
+  explicit LimiterGuard(ConcurrencyLimiter &l) : lim_(l) { lim_.acquire(); }
+  ~LimiterGuard() { lim_.release(); }
+  LimiterGuard(const LimiterGuard &) = delete;
+  LimiterGuard &operator=(const LimiterGuard &) = delete;
+
+private:
+  ConcurrencyLimiter &lim_;
+};
+} // namespace
 
 TextureProcessor::TextureProcessor(const ConvertConfig &cfg) : cfg_(cfg) {}
 
@@ -311,14 +357,24 @@ std::string TextureProcessor::mimeType() const {
 std::vector<uint8_t>
 TextureProcessor::encodeKtx2Raw(int w, int h, const std::vector<uint8_t> &rgb) {
 #ifdef HAVE_KTX
-  // ── ETC1S 全局串行化锁 ─────────────────────────────────────────
-  // BasisU ETC1S 码本训练共享全局状态，并发调用会竞争导致速度退化。
-  // UASTC 逐块独立，安全并行，不加锁。
-  static std::mutex s_etc1sMutex;
-  std::unique_lock<std::mutex> etc1sLock(s_etc1sMutex, std::defer_lock);
-  if (cfg_.ktx2Mode != "uastc") {
-    etc1sLock.lock(); // ETC1S：全局串行，防止竞争
-  }
+  // ── ETC1S 并行策略 ─────────────────────────────────────────────
+  // 旧实现用一把全局 std::mutex 把所有 ETC1S 编码串行化，导致 --threads 形同
+  // 虚设（8 线程实测仅 1 线程在干活）。逐张纹理调用
+  // ktxTexture2_CompressBasisEx 时会创建独立的 basisu_encoder，彼此无共享
+  // 可变状态，可以安全并发。
+  // 唯一需要控制的是「外层线程数 × BasisU 内部线程数」的乘积：
+  //   ETC1S：内部固定 1 线程（并行度由外层瓦片线程提供），避免 N×N 抢占；
+  //   UASTC：逐块独立，内部可用少量线程。
+  const bool isUastc = (cfg_.ktx2Mode == "uastc");
+
+  // 旧实现：static std::mutex + 全局串行化 → --threads 完全无效。
+  // 现在改为「并发度 = 瓦片线程数」的信号量：既能并行，又不会超订 CPU。
+  static ConcurrencyLimiter s_ktx2Limiter(static_cast<unsigned>(std::min(
+      static_cast<unsigned>(cfg_.threads > 0 ? cfg_.threads
+                                             : std::thread::hardware_concurrency()),
+      std::thread::hardware_concurrency() ? std::thread::hardware_concurrency()
+                                         : 4u)));
+  LimiterGuard ktx2Guard(s_ktx2Limiter);
   // 0. RGB → RGBA（Basis Universal 必须 4 通道）
   std::vector<uint8_t> rgba;
   rgba.reserve(static_cast<size_t>(w) * h * 4);
@@ -372,10 +428,9 @@ TextureProcessor::encodeKtx2Raw(int w, int h, const std::vector<uint8_t> &rgb) {
   bp.uastc = (cfg_.ktx2Mode == "uastc") ? KTX_TRUE : KTX_FALSE;
   bp.compressionLevel = static_cast<ktx_uint32_t>(cfg_.ktx2Quality); // 1-5
   bp.qualityLevel = 128; // ETC1S 质量 1-255 (128=default)
-  // ETC1S 已被全局 mutex 串行化，单次编码可安全使用所有 CPU 核心。
-  // BasisU ETC1S 的 codebook 训练 + 块编码均支持多线程，8核可获 4~6x 加速。
-  unsigned int nCPU = std::thread::hardware_concurrency();
-  bp.threadCount = (nCPU > 0) ? nCPU : 4;
+  // 并行度全部由外层瓦片线程提供：单次编码只用 1 个线程，避免
+  // “外层 N 线程 × 内部 N 线程” 造成的线程抢占与缓存抖动。
+  bp.threadCount = isUastc ? 2u : 1u;
   // 显式设置合法 swizzle（或留空用 "rgba" 默认）
   bp.inputSwizzle[0] = 'r';
   bp.inputSwizzle[1] = 'g';
