@@ -94,7 +94,7 @@ function New-Num([decimal]$val, [decimal]$min, [decimal]$max, [int]$x, [int]$y, 
 }
 
 $lblThread = New-Label '线程数(0=自动)' 14 30 76
-$numThreads = New-Num 0 0 64 94 28 56
+$numThreads = New-Num 8 0 64 94 28 56
 $lblFormat = New-Label '输出格式' 14 60 56
 $cmbFormat = New-Object System.Windows.Forms.ComboBox
 $cmbFormat.Location = New-Object System.Drawing.Point(74, 58)
@@ -130,8 +130,16 @@ $cmbTexFormat = New-Object System.Windows.Forms.ComboBox
 $cmbTexFormat.Location = New-Object System.Drawing.Point(392, 28)
 $cmbTexFormat.Size = New-Object System.Drawing.Size(84, 22)
 $cmbTexFormat.DropDownStyle = 'DropDownList'
-[void]$cmbTexFormat.Items.AddRange(@('ktx2', 'jpg', 'png', 'webp'))
+[void]$cmbTexFormat.Items.AddRange(@('jpg', 'webp', 'ktx2', 'png'))
 $cmbTexFormat.SelectedIndex = 0
+
+$lblKtxMode = New-Label 'KTX2模式' 300 150 96
+$cmbKtxMode = New-Object System.Windows.Forms.ComboBox
+$cmbKtxMode.Location = New-Object System.Drawing.Point(392, 148)
+$cmbKtxMode.Size = New-Object System.Drawing.Size(84, 22)
+$cmbKtxMode.DropDownStyle = 'DropDownList'
+[void]$cmbKtxMode.Items.AddRange(@('uastc', 'etc1s'))
+$cmbKtxMode.SelectedIndex = 0
 
 $lblTexSize = New-Label '最大纹理尺寸' 300 60 96
 $numTexSize = New-Num 2048 256 8192 392 58 76 0 256
@@ -156,6 +164,7 @@ $numMergeLevel = New-Num -1 -1 10 636 118 70
     $chkSimplify, $numRatio, $lblRatio, $chkMergeRoot, $chkVerbose,
     $chkTex, $cmbTexFormat, $lblTexSize, $numTexSize,
     $lblQuality, $numQuality, $lblKtxQ, $numKtxQuality,
+    $lblKtxMode, $cmbKtxMode,
     $chkDraco, $lblDracoBits, $numDracoBits, $lblGeoErr, $numGeoError,
     $lblMergeLvl, $numMergeLevel))
 
@@ -381,7 +390,8 @@ function Build-ArgLine {
         $null = $a.Add('--tex-format'); $null = $a.Add([string]$cmbTexFormat.SelectedItem)
         $null = $a.Add('--tex-size'); $null = $a.Add([string][int]$numTexSize.Value)
         switch ([string]$cmbTexFormat.SelectedItem) {
-            'ktx2' { $null = $a.Add('--ktx2-quality'); $null = $a.Add([string][int]$numKtxQuality.Value) }
+            'ktx2' { $null = $a.Add('--ktx2-mode'); $null = $a.Add([string]$cmbKtxMode.SelectedItem)
+                    $null = $a.Add('--ktx2-quality'); $null = $a.Add([string][int]$numKtxQuality.Value) }
             'jpg' { $null = $a.Add('--jpeg-quality'); $null = $a.Add([string][int]$numQuality.Value) }
             'webp' { $null = $a.Add('--webp-quality'); $null = $a.Add([string][int]$numQuality.Value) }
         }

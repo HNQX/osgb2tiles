@@ -30,7 +30,7 @@ osgb2tiles.exe -i <OSGB目录> -o <输出目录> [选项]
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
 | `--format` | 字符串 | `b3dm` | 输出格式：`b3dm`（Cesium 3D Tiles）或 `glb` |
-| `--threads` | 整数 | `4` | 并行转换线程数（0 = 自动使用所有核心） |
+| `--threads` | 整数 | `8` | 并行转换线程数（0 = 自动使用所有核心） |
 
 ### 网格简化
 
@@ -43,17 +43,17 @@ osgb2tiles.exe -i <OSGB目录> -o <输出目录> [选项]
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
-| `--tex-format` | 字符串 | `ktx2` | 纹理格式：`ktx2` / `jpg` / `png` / `webp` |
-| `--compress-tex` | 开关 | false | 启用纹理格式转换（配合 tex-format 使用） |
+| `--tex-format` | 字符串 | `jpg` | 纹理格式：`jpg` / `webp` / `ktx2` / `png` |
+| `--compress-tex` | 开关 | true | 启用纹理格式转换（默认开启） |
 | `--tex-size` | 整数 | `2048` | 纹理最大尺寸（像素），超过则降采样 |
 
 **KTX2 参数**（`--tex-format ktx2` 时有效）：
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
-| `--ktx2-mode` | 字符串 | `etc1s` | 压缩模式：`etc1s`（小体积）或 `uastc`（高质量） |
+| `--ktx2-mode` | 字符串 | `uastc` | 压缩模式：`uastc`（快、GPU 直读）或 `etc1s`（体积最小但极慢） |
 | `--ktx2-quality` | 整数 | `2` | 压缩质量 `[1-5]`，越大压缩越慢、质量越好 |
-| `--ktx2-mipmaps` | 布尔 | `true` | 是否生成 Mipmaps（强烈建议开启，减少远处闪烁） |
+| `--ktx2-mipmaps` | 布尔 | false | 是否生成 Mipmaps（libktx 4.x 下不可用，mip 链由 GPU 生成） |
 
 **JPEG 参数**（`--tex-format jpg` 时有效）：
 
@@ -138,8 +138,11 @@ osgb2tiles.exe -i <OSGB目录> -o <输出目录> [选项]
 ## 使用示例
 
 ```bat
-:: 最简用法（自动从 metadata.xml 读取坐标，KTX2 纹理）
+:: 最简用法（自动从 metadata.xml 读取坐标，JPEG 纹理）
 osgb2tiles.exe -i D:\data\OSGB -o D:\output\3DTiles
+
+:: 追求更小体积：WebP
+osgb2tiles.exe -i D:\data\OSGB -o D:\output\3DTiles --tex-format webp --webp-quality 80
 
 :: 手动指定坐标 + 4 线程 + JPEG 纹理
 osgb2tiles.exe -i D:\data\OSGB -o D:\output\3DTiles ^

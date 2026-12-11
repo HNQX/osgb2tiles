@@ -773,16 +773,16 @@ int main(int argc, char *argv[]) {
       cxxopts::value<bool>()->default_value("false"))(
       "simplify-ratio", "简化比例 [0.1~1.0]",
       cxxopts::value<float>()->default_value("0.5"))(
-      "compress-tex", "启用纹理格式转换",
-      cxxopts::value<bool>()->default_value("false"))(
-      "tex-format", "texture format: ktx2/jpg/png/webp",
-      cxxopts::value<std::string>()->default_value("ktx2"))(
-      "ktx2-mode", "KTX2 mode: etc1s|uastc",
-      cxxopts::value<std::string>()->default_value("etc1s"))(
+      "compress-tex", "启用纹理格式转换（默认开启）",
+      cxxopts::value<bool>()->default_value("true"))(
+      "tex-format", "texture format: jpg/webp/ktx2/png（默认 jpg，最快）",
+      cxxopts::value<std::string>()->default_value("jpg"))(
+      "ktx2-mode", "KTX2 mode: uastc（快）|etc1s（最小但慢）",
+      cxxopts::value<std::string>()->default_value("uastc"))(
       "ktx2-quality", "KTX2 compression level [1-5]",
       cxxopts::value<int>()->default_value("2"))(
-      "ktx2-mipmaps", "KTX2 generate mipmaps",
-      cxxopts::value<bool>()->default_value("true"))(
+      "ktx2-mipmaps", "KTX2 generate mipmaps（libktx4.x 不可用，恒为 false）",
+      cxxopts::value<bool>()->default_value("false"))(
       "tex-size", "最大纹理尺寸（像素）",
       cxxopts::value<int>()->default_value("2048"))(
       "jpeg-quality", "JPEG 质量 [1-100]",
@@ -803,8 +803,8 @@ int main(int argc, char *argv[]) {
       cxxopts::value<bool>()->default_value("false"))(
       "format", "输出格式: b3dm / glb",
       cxxopts::value<std::string>()->default_value("b3dm"))(
-      "threads", "并行线程数（0=自动）",
-      cxxopts::value<int>()->default_value("4"))(
+      "threads", "并行线程数（0=自动，默认 8）",
+      cxxopts::value<int>()->default_value("8"))(
       "v,verbose", "详细日志",
       cxxopts::value<bool>()->default_value("false"))("h,help", "显示帮助");
 

@@ -61,19 +61,23 @@ struct ConvertConfig {
 
   // ── 纹理处理 ──────────────────────────────────────────────
   // ktx2Mode/ktx2Quality/ktx2Mipmaps
-  std::string ktx2Mode = "etc1s"; ///< "etc1s"(OSGB) | "uastc"(BIM)
+  std::string ktx2Mode = "uastc"; ///< "uastc"(快，GPU 直读) | "etc1s"(最小但慢)
   int ktx2Quality = 2;            ///< 1-5
-  bool ktx2Mipmaps = true;        ///< generate mip chain (strongly recommended)
+  /// 仅供文档/兼容保留：libktx 4.x 中 generateMipmaps 与 CompressBasisEx 不兼容，
+  /// 实际编码恒为 KTX_FALSE，mip 链由 GPU 渲染时生成（对 3D Tiles 足够）。
+  bool ktx2Mipmaps = false;
 
   bool compressTexture = true;        ///< enable texture compression
-  std::string textureFormat = "ktx2"; ///< ktx2 / jpg / png / webp
+  /// 默认 jpg：编码最快（330 MB 数据约 50 s）、所有 Cesium 版本与查看器都支持。
+  /// 追求更小体积可用 webp，追求 GPU 直读可用 ktx2。
+  std::string textureFormat = "jpg";  ///< jpg / webp / ktx2 / png
   int maxTextureSize = 2048;          ///< 最大纹理尺寸（像素）
   int jpegQuality = 85;               ///< JPEG 质量 [1-100]
   int webpQuality = 80;               ///< WebP 质量 [1-100]（lossy）
   bool webpLossless = false;          ///< WebP 无损模式
 
   // ── 性能 ──────────────────────────────────────────────────
-  int threads = 4;           ///< 并行线程数（0 = 自动匹配 CPU 核心数）
+  int threads = 8;           ///< 并行线程数（0 = 自动匹配 CPU 核心数）
   size_t maxMemoryMB = 4096; ///< 内存使用上限（MB，超出时暂停新任务）
 
   // ── 输出格式 ──────────────────────────────────────────────

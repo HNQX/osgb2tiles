@@ -236,12 +236,13 @@ class App(tk.Tk):
         self.v_rx,self.v_ry,self.v_rz=[tk.StringVar(value="0.0") for _ in range(3)]
         self.v_sc=tk.StringVar(value="0.0")
         self.v_7p_result=tk.StringVar(value="")
-        self.v_fmt=tk.StringVar(value="b3dm"); self.v_thr=tk.StringVar(value="0")  # 0 = 自动（用满所有核）
+        self.v_fmt=tk.StringVar(value="b3dm"); self.v_thr=tk.StringVar(value="8")  # 默认 8（0 = 自动=满核）
         self.v_sim=tk.BooleanVar(value=False); self.v_srt=tk.DoubleVar(value=0.5)
-        self.v_tex=tk.StringVar(value="ktx2"); self.v_tsz=tk.StringVar(value="2048")
+        # 默认 jpg：最快且所有 Cesium 版本/查看器都支持
+        self.v_tex=tk.StringVar(value="jpg"); self.v_tsz=tk.StringVar(value="2048")
         self.v_jq=tk.StringVar(value="85"); self.v_wq=tk.StringVar(value="80"); self.v_wl=tk.BooleanVar(value=False)
         # KTX2 sub-options
-        self.v_ktx2_mode=tk.StringVar(value="etc1s")    # etc1s / uastc
+        self.v_ktx2_mode=tk.StringVar(value="uastc")   # uastc(快) / etc1s(最小但慢)
         self.v_ktx2_quality=tk.IntVar(value=2)           # 1-5
         self.v_vrb=tk.BooleanVar(value=False)
         self.v_draco=tk.BooleanVar(value=False)
@@ -338,7 +339,7 @@ class App(tk.Tk):
         for f in ("b3dm","glb"):
             tk.Radiobutton(r1,text=f,variable=self.v_fmt,value=f,bg=BG2,fg=FG,selectcolor=SURF,activebackground=BG2,font=("Microsoft YaHei UI",9)).pack(side="left",padx=5)
         L(r1,"   线程数:",fg=BLU).pack(side="left")
-        CB(r1,self.v_thr,["0","1","2","4","8","12","16"],w=4).pack(side="left",padx=4)
+        CB(r1,self.v_thr,["1","2","4","8","12","16","0"],w=4).pack(side="left",padx=4)
         L(r1,"(0=自动)",fg=FGM,sz=8).pack(side="left")
         C(r1,"  详细日志",self.v_vrb).pack(side="left",padx=12)
         # 行2：网格简化
@@ -351,7 +352,7 @@ class App(tk.Tk):
         # 行3：纹理格式选择
         r3=tk.Frame(of,bg=BG2); r3.pack(fill="x",pady=(0,4))
         L(r3,"纹理格式:",fg=BLU).pack(side="left")
-        CB(r3,self.v_tex,["ktx2","jpg","png","webp"],w=7).pack(side="left",padx=4)
+        CB(r3,self.v_tex,["jpg","webp","ktx2","png"],w=7).pack(side="left",padx=4)
         L(r3,"  最大尺寸:",fg=BLU).pack(side="left")
         CB(r3,self.v_tsz,["512","1024","2048","4096"],w=6).pack(side="left",padx=4)
         L(r3,"px",fg=FGM).pack(side="left")
@@ -473,8 +474,8 @@ class App(tk.Tk):
             # 行一：ETC1S / UASTC 模式
             a=tk.Frame(self._rtex,bg=BG2); a.pack(fill="x",pady=(0,2))
             L(a,"KTX2 压缩模式:",fg=BLU).pack(side="left")
-            CB(a,self.v_ktx2_mode,["etc1s","uastc"],w=8).pack(side="left",padx=4)
-            L(a,"(OSGB倒影采样=ETC1S，BIM精模=UASTC)",fg=FGM).pack(side="left")
+            CB(a,self.v_ktx2_mode,["uastc","etc1s"],w=8).pack(side="left",padx=4)
+            L(a,"(UASTC= 快、GPU 直读；ETC1S= 体积最小但极慢)",fg=FGM).pack(side="left")
             tip=("ETC1S 体积最小但编码最慢（330MB 数据约 33 分钟）；追求速度请改用 jpg/webp"
                  if self.v_ktx2_mode.get()!="uastc" else
                  "UASTC 编码快、体积较大（自动 zstd 二次压缩）")
@@ -605,9 +606,9 @@ class App(tk.Tk):
     def _build_cfg(self):
         cfg={"inputPath":self.v_in.get(),"outputPath":self.v_out.get(),
              "longitude":float(self.v_lon.get() or 0),"latitude":float(self.v_lat.get() or 0),"height":float(self.v_alt.get() or 0),
-             "tileFormat":self.v_fmt.get(),"threads":int(self.v_thr.get() or 4),
+             "tileFormat":self.v_fmt.get(),"threads":int(self.v_thr.get() or 8),
              "simplifyMesh":self.v_sim.get(),"simplifyRatio":round(self.v_srt.get(),2),
-             "textureFormat":self.v_tex.get(),"compressTexture":self.v_tex.get()!="jpg",
+             "textureFormat":self.v_tex.get(),"compressTexture":True,
              "ktx2Mode":self.v_ktx2_mode.get(),
              "ktx2Quality":self.v_ktx2_quality.get(),
              "maxTextureSize":int(self.v_tsz.get() or 2048),
@@ -673,10 +674,10 @@ class App(tk.Tk):
             with open(path,encoding="utf-8") as f: c=json.load(f)
             self.v_in.set(c.get("inputPath","")); self.v_out.set(c.get("outputPath",""))
             self.v_lon.set(str(c.get("longitude",0))); self.v_lat.set(str(c.get("latitude",0))); self.v_alt.set(str(c.get("height",0)))
-            self.v_fmt.set(c.get("tileFormat","b3dm")); self.v_thr.set(str(c.get("threads",0)))
+            self.v_fmt.set(c.get("tileFormat","b3dm")); self.v_thr.set(str(c.get("threads",8)))
             self.v_sim.set(c.get("simplifyMesh",False)); self.v_srt.set(c.get("simplifyRatio",0.5))
-            self.v_tex.set(c.get("textureFormat","ktx2")); self.v_tsz.set(str(c.get("maxTextureSize",2048)))
-            self.v_ktx2_mode.set(c.get("ktx2Mode","etc1s"))
+            self.v_tex.set(c.get("textureFormat","jpg")); self.v_tsz.set(str(c.get("maxTextureSize",2048)))
+            self.v_ktx2_mode.set(c.get("ktx2Mode","uastc"))
             self.v_ktx2_quality.set(c.get("ktx2Quality",2))
             self.v_jq.set(str(c.get("jpegQuality",85))); self.v_wq.set(str(c.get("webpQuality",80))); self.v_wl.set(c.get("webpLossless",False))
             self.v_vrb.set(c.get("verbose",False))

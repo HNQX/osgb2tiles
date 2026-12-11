@@ -89,8 +89,8 @@
 
 | 纹理格式 | 输出大小 | 耗时 | 压缩比¹ | GPU 直读 | 适用场景 |
 |---------|---------|------|--------|---------|---------|
-| **JPEG**（q=75） | ~350 MB | **~50 s** | 1.06× | ❌ | 快速预览、调试 |
-| **WebP**（q=75） | **190 MB** | ~200 s | ~0.58× | ❌ | ⭐ **推荐默认**：体积最小且速度快 |
+| **JPEG**（q=85） | ~350 MB | **~50 s** | 1.06× | ❌ | ⭐ **默认**：最快，兼容性最好 |
+| **WebP**（q=80） | **190 MB** | ~200 s | ~0.58× | ❌ | 体积小，速度可接受 |
 | **ETC1S**（KTX2） | **130 MB** | ~2000 s | ~0.39× | ✅ | 极致压缩、离线包分发 |
 | **UASTC+zstd**（KTX2） | ~600 MB² | ~200 s | ~1.8× | ✅ | 高质量 GPU 纹理流式加载 |
 | **PNG** | ~900 MB | ~60 s | ~2.7× | ❌ | 无损，仅调试用 |
@@ -101,9 +101,9 @@
 ### 选择建议
 
 ```
-追求 最快速度   →  JPEG  （50s，适合开发调试）
+追求 最快速度   →  JPEG  （50s，⭐ 默认）
 追求 最小体积   →  ETC1S （130MB，接受等待 33 分钟）
-追求 速度+体积  →  WebP  （190MB / 200s，推荐）
+追求 速度+体积  →  WebP  （190MB / 200s）
 追求 GPU 性能   →  UASTC+zstd（GPU 零解码开销，Cesium 流式加载效果最好）
 ```
 
@@ -176,7 +176,7 @@ osgb2tiles_gui.exe
 ### 方式二：命令行
 
 ```bat
-:: 最简用法（自动读取 metadata.xml，默认 KTX2 纹理）
+:: 最简用法（自动读取 metadata.xml，默认 jpg 纹理 + 8 线程）
 osgb2tiles.exe -i D:\data\OSGB -o D:\output\3DTiles
 
 :: 手动指定坐标 + 4线程 + JPEG 纹理
@@ -208,9 +208,9 @@ osgb_viewer.exe D:\data\OSGB
 | `-o/--output` | `./output` | 3D Tiles 输出目录 |
 | `--lon/--lat/--alt` | 自动读取 | WGS84 原点坐标 |
 | `--format` | `b3dm` | 输出格式：`b3dm` 或 `glb` |
-| `--threads` | `4` | 并行线程数（0=自动） |
-| `--tex-format` | `ktx2` | 纹理格式：`ktx2`/`jpg`/`png`/`webp` |
-| `--ktx2-mode` | `etc1s` | KTX2 压缩模式：`etc1s`（小）或 `uastc`（高质量） |
+| `--threads` | `8` | 并行线程数（0=自动） |
+| `--tex-format` | `jpg` | 纹理格式：`jpg`/`webp`/`ktx2`/`png` |
+| `--ktx2-mode` | `uastc` | KTX2 压缩模式：`uastc`（快）或 `etc1s`（最小但慢） |
 | `--ktx2-quality` | `2` | KTX2 压缩质量 [1-5] |
 | `--jpeg-quality` | `85` | JPEG 质量 [1-100] |
 | `--webp-quality` | `80` | WebP 有损质量 [1-100] |

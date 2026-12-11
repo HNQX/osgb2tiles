@@ -107,6 +107,12 @@ bool GlbWriter::writeGlb(const TileNode& node,
         model.extensionsUsed.push_back("KHR_texture_basisu");
         model.extensionsRequired.push_back("KHR_texture_basisu");
     }
+    // WebP：glTF 需声明 EXT_texture_webp。我们没有 PNG/JPEG 回退图，因此同时
+    // 列入 extensionsRequired（声明“必须支持 webp”才不误导旧加载器）。
+    if (mimeType == "image/webp") {
+        model.extensionsUsed.push_back("EXT_texture_webp");
+        model.extensionsRequired.push_back("EXT_texture_webp");
+    }
 
     // ── 辅助 lambda：添加 BufferView ──────────────────────────────
     auto addBV = [&](const void* data, size_t byteLen, int target) -> int {
@@ -168,6 +174,12 @@ bool GlbWriter::writeGlb(const TileNode& node,
             tinygltf::Value::Object basisExt;
             basisExt["source"] = tinygltf::Value(imgIdx);
             tex.extensions["KHR_texture_basisu"] = tinygltf::Value(basisExt);
+        } else if (mime == "image/webp") {
+            // EXT_texture_webp：保留 source 作回退，同时声明扩展
+            tex.source = imgIdx;
+            tinygltf::Value::Object webpExt;
+            webpExt["source"] = tinygltf::Value(imgIdx);
+            tex.extensions["EXT_texture_webp"] = tinygltf::Value(webpExt);
         } else {
             tex.source = imgIdx;
         }

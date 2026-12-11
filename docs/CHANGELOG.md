@@ -1,5 +1,25 @@
 # 变更记录
 
+### 默认参数调整（默认值即“最合适”组合）
+
+| 参数 | 旧默认 | 新默认 | 理由 |
+|---|---|---|---|
+| `--threads` | `4` | **`8`** | 典型 8 核机器一开头就跑满；仍支持 `0`=自动 |
+| `--tex-format` | `ktx2` | **`jpg`** | 编码最快（330 MB ≈ 50 s）、兼容性最好 |
+| `--ktx2-mode` | `etc1s` | **`uastc`** | 选 KTX2 时不再默认进最慢档 |
+| `--compress-tex` | `false` | **`true`** | 否则 `--tex-format` 形同虚设 |
+| `--ktx2-mipmaps` | `true` | **`false`** | libktx 4.x 下该开关根本不能用（恒为 KTX_FALSE），避免误导 |
+
+同时两套 GUI（Python / PowerShell）的默认值、下拉框默认项、线程数范围同步。
+
+### 修复：WebP 纹理在 Cesium 里不显示
+
+- `GlbWriter` 只处理了 `image/ktx2`，`image/webp` 既没声明 `EXT_texture_webp`
+  也没写 `texture.extensions`，导致 Cesium 识别不到贴图格式（不报错，只是白模）。
+- 现在输出 webp 时会声明 `EXT_texture_webp` 并在 texture 上写扩展（`source` 回退保留）。
+
+---
+
 ## 性能优化：转换速度（本分支）
 
 ### 修复：KTX2 / ETC1S 编码被全局锁串行化（最大瓶颈）

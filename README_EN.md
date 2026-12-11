@@ -74,7 +74,7 @@ A native OSGB data viewer built on OpenSceneGraph — browse oblique photogramme
 
 | Format | Output Size | Time | Ratio¹ | GPU-ready | Use Case |
 |--------|-------------|------|--------|-----------|----------|
-| **JPEG** (q=75) | ~350 MB | **~50 s** | 1.06× | ❌ | Quick preview, debugging |
+| **JPEG** (q=85) | ~350 MB | **~50 s** | 1.06× | ❌ | ⭐ **Default**: fastest, works everywhere |
 | **WebP** (q=75) | **190 MB** | ~200 s | ~0.58× | ❌ | ⭐ **Recommended**: smallest size with good speed |
 | **ETC1S** (KTX2) | **130 MB** | ~2000 s | ~0.39× | ✅ | Maximum compression, offline distribution |
 | **UASTC+zstd** (KTX2) | ~600 MB² | ~200 s | ~1.8× | ✅ | High-quality GPU texture streaming |
@@ -161,7 +161,7 @@ osgb2tiles_gui.exe
 ### Option 2: Command Line
 
 ```bat
-:: Minimal usage (auto-reads metadata.xml; default KTX2 textures)
+:: Minimal usage (auto-reads metadata.xml; default JPEG textures, 8 threads)
 osgb2tiles.exe -i D:\data\OSGB -o D:\output\3DTiles
 
 :: Manual coordinates + 4 threads + JPEG textures
@@ -193,9 +193,9 @@ osgb_viewer.exe D:\data\OSGB
 | `-o/--output` | `./output` | 3D Tiles output directory |
 | `--lon/--lat/--alt` | auto-detect | WGS84 origin coordinates |
 | `--format` | `b3dm` | Output format: `b3dm` or `glb` |
-| `--threads` | `4` | Parallel thread count (0 = auto) |
-| `--tex-format` | `ktx2` | Texture format: `ktx2`/`jpg`/`png`/`webp` |
-| `--ktx2-mode` | `etc1s` | KTX2 mode: `etc1s` (smaller) or `uastc` (higher quality) |
+| `--threads` | `8` | Parallel thread count (0 = auto) |
+| `--tex-format` | `jpg` | Texture format: `jpg`/`webp`/`ktx2`/`png` |
+| `--ktx2-mode` | `uastc` | KTX2 mode: `uastc` (fast) or `etc1s` (smallest but slow) |
 | `--ktx2-quality` | `2` | KTX2 quality level [1-5] |
 | `--jpeg-quality` | `85` | JPEG quality [1-100] |
 | `--webp-quality` | `80` | WebP lossy quality [1-100] |
