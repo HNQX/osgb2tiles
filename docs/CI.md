@@ -74,6 +74,6 @@
 - `runs-on: windows-2022`（**不要用 `windows-latest`**：现在会落到 VS2026 预览镜像，vcpkg baseline 与 MSVC 14.5x 组合未经验证）。
 - 生成器用 **Ninja**：单配置，`CMAKE_RUNTIME_OUTPUT_DIRECTORY=build/bin` 直接生效；
   换成 "Visual Studio 17 2022" 多配置时产物会跑到 `build/bin/Release`，与本项目的部署规则（把插件/proj 拷到 `build/bin`）不一致。
-- main 推送的并行构建会互相取消（`concurrency.cancel-in-progress`），标签构建按标签排队；Release 更新由 `release` job 的并发组全局串行，不会互相覆盖附件。改完文档别急着连推，等当前构建跑完。
+- 并发组按 `github.ref` + `github.event_name` 划分：main 推送的并行构建会互相取消（省 CI 分钟）；标签构建与手动构建各自独立分组、排队跑完，**不会取消进行中的推送构建**（dispatch 的 `github.ref` 同样是 `refs/heads/main`，只按 ref 分组会误取消）。Release 更新由 `release` job 的并发组 `release-latest-update` 全局串行，不会互相覆盖附件。改完文档别急着连推，等当前构建跑完。
 
 > AI生成

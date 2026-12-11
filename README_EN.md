@@ -2,7 +2,7 @@
 
 > A complete toolchain for converting oblique photogrammetry OSGB data to Cesium 3D Tiles format, including a multi-threaded CLI engine, a native OSGB 3D viewer, and a Python GUI frontend.
 
-**v0.2.0** · [中文文档](README.md) · [MIT License](LICENSE)
+**v0.2.2** · [中文文档](README.md) · [MIT License](LICENSE)
 
 <p align="center">
   <img src="osgb2tiles_gui_preview.png" alt="OSGB-3DTiles Logo" width="200">
@@ -364,3 +364,5 @@ npx http-server D:\output\3DTiles --cors -p 8080
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+> AI生成

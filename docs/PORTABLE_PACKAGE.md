@@ -8,9 +8,8 @@ OSGB-3DTiles-portable\            总 3.73 GB / 21536 文件
 ├─ 1-run\                        直接运行（免安装，99 MB / 355 文件）
 │   ├─ osgb2tiles.exe            转换器（含 b3dm/glb 修复 + 中文路径修复）
 │   ├─ osgb_viewer.exe           模型 / 3D Tiles 预览器
-│   ├─ Osgb2TilesGUI.exe         图形界面
-│   ├─ Osgb2TilesGUI.ps1         界面源码
-│   ├─ 启动GUI.cmd               备用启动
+│   ├─ 启动GUI.cmd               图形界面入口（双击，PowerShell 界面）
+│   ├─ Osgb2TilesGUI.ps1         界面脚本源码
 │   ├─ 使用说明.txt              用户手册
 │   ├─ *.dll                     60 个运行库
 │   ├─ osgPlugins-3.6.5\         91 个文件，缺了报 "Could not find plugin"
@@ -67,3 +66,5 @@ powershell -ExecutionPolicy Bypass -File verify.ps1
 ```
 
 任一项 `[缺失]` 就说明拷贝过程中丢文件了，从源机按路径补齐即可。
+
+> AI生成

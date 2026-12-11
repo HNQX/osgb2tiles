@@ -17,7 +17,7 @@
 
 > 将倾斜摄影 OSGB 数据转换为 Cesium 3D Tiles 格式的完整工具链，含多线程 CLI 转换引擎、原生 OSGB 三维浏览器和 Python GUI 前端。
 
-**v0.2.0** · [English](README_EN.md) · [MIT License](LICENSE)
+**v0.2.2** · [English](README_EN.md) · [MIT License](LICENSE)
 
 <p align="center">
   <img src="osgb2tiles_gui_preview.png" alt="OSGB-3DTiles Logo" width="200">
