@@ -116,7 +116,7 @@ Copy-Item "osgb2tiles_gui.ico"     "build\bin\osgb2tiles_gui.ico"  -Force
 > **已弃用，不要按此操作。** 安装包不在自动发布链路内，CI 从不调用 ISCC。
 > `osgb2tiles_setup.iss` 仅作历史遗留保留在仓库根，文件头已列明全部阻塞点：
 > 缺 `osgb2tiles_gui.spec`（无法生成 GUI exe）、缺 `vcredist_x64.exe`、
-> 源路径依赖本机 `build\bin\`、版本号 `2.2` 与标签 `v0.2.x` 不一致、图标位置不符。
+> 源路径依赖本机 `build\bin\`、图标位置不符。（版本号已统一为 `2.2`，不再是阻塞点。）
 >
 > **替代方案**：直接分发 CI 便携包 `osgb2tiles-win64.zip`（固定下载地址见 README）。
 > 若将来确实需要安装器，应改为打包便携包内容（含 `python\`）、

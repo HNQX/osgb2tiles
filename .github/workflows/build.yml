@@ -235,7 +235,7 @@ jobs:
           $tag = 'latest'
           $short = $env:GITHUB_SHA.Substring(0, 7)
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            # 标签构建：标题带版本号，如 "osgb2tiles Windows x64 — v0.2.2 (388c402)"
+            # 标签构建：标题带版本号，如 "osgb2tiles Windows x64 — v2.2 (388c402)"
             $title = 'osgb2tiles Windows x64 — {0} ({1})' -f $env:GITHUB_REF_NAME, $short
           } else {
             $title = 'osgb2tiles Windows x64 — 构建 {0} ({1})' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), $short

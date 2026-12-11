@@ -112,7 +112,7 @@ osgb2tiles.exe -i <OSGB目录> -o <输出目录> [选项]
 |------|------|------|
 | `PROJ_DATA` | PROJ 数据目录（含 proj.db） | `.\proj` |
 | `PROJ_LIB` | 同上（兼容旧版） | `.\proj` |
-| `OSG_PLUGIN_PATH` | OSG 插件目录（含 osgdb_osgb.dll） | `.\osgPlugins-3.6.5` |
+| `OSG_PLUGIN_PATH` | OSG 插件目录（含 osgdb_osg.dll） | `.\osgPlugins-3.6.5` |
 
 > **程序启动时会自动搜索 exe 同目录下的 `proj/proj.db` 并设置 PROJ_DATA**，通常无需手动配置。
 
@@ -179,3 +179,5 @@ viewer.scene.primitives.add(tileset);
 ```bat
 npx http-server D:\output\3DTiles --cors -p 8080
 ```
+
+> AI生成

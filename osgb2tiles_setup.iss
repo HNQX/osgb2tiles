@@ -13,9 +13,9 @@
 ;   2. 第 [Files] 段必需 build\bin\vcredist_x64.exe，
 ;      该文件不在仓库、CI 也不产出，ISCC 会因缺源文件报错
 ;   3. 全部源路径指向 build\bin\，需先在本机完成 C++ 编译
-;   4. AppVersion "2.2" 与仓库标签 v0.2.x 口径不一致
-;   5. 图标期望在 build\bin\，实际位于仓库根目录
-;   6. CI 从不调用 ISCC，安装包不是 Release 附件
+;   4. 图标期望在 build\bin\，实际位于仓库根目录
+;   5. CI 从不调用 ISCC，安装包不是 Release 附件
+; 版本号已统一为 2.2（与 README / CLI / GUI 一致），不再是阻塞点。
 ; 说明见 DEV_ENV.md 的「已弃用」章节。
 ; ─────────────────────────────────────────────────────────────
 ; OSGB to 3D Tiles Tool  -  Inno Setup Script

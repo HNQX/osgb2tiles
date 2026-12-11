@@ -1,5 +1,5 @@
 /**
- * osgb2tiles - OSGB 转 3D Tiles 命令行工具 v2.0
+ * osgb2tiles - OSGB 转 3D Tiles 命令行工具 v2.2
  *
  * 正确架构：
  *   1. 扫描找所有 Block 根目录 (Tile_+xxx_+yyy/)
@@ -821,7 +821,7 @@ static json buildQuadTreeNode(const std::vector<const BlockResult *> &blocks,
 // ────────────────────────────────────────────────────────────────────────────
 int main(int argc, char *argv[]) {
   // ── 命令行解析 ───────────────────────────────────────────────
-  cxxopts::Options opts("osgb2tiles", "OSGB 转 3D Tiles 转换工具 v2.1");
+  cxxopts::Options opts("osgb2tiles", "OSGB 转 3D Tiles 转换工具 v2.2");
   opts.add_options()("i,input", "OSGB 输入目录", cxxopts::value<std::string>())(
       "o,output", "3DTiles 输出目录",
       cxxopts::value<std::string>()->default_value("./output"))(
@@ -1019,7 +1019,7 @@ int main(int argc, char *argv[]) {
                     : threadArg;
 
   // ── 打印配置 ─────────────────────────────────────────────────
-  LOG_INFO("=== osgb2tiles v2.0 ===");
+  LOG_INFO("=== osgb2tiles v2.2 ===");
   LOG_INFO("Input   : " + cfg.inputPath);
   LOG_INFO("Output  : " + cfg.outputPath);
   LOG_INFO("Origin  : lon=" + std::to_string(cfg.longitude) + " lat=" +

@@ -62,13 +62,16 @@ if defined DIRTY if /i not "%CONT%"=="y" goto :cancel
 echo.
 
 REM ---------- 4. 输入 tag ----------
-echo 版本号格式：v主版本.次版本.修订号，例如 v0.2.2
+echo 版本号格式：v2.2 或 v2.2.0（产品版本，与 README 一致）
 set "TAG="
 set /p "TAG=请输入 tag："
 if not defined TAG goto :cancel
-echo %TAG%| findstr /r "^v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$" >nul
-if errorlevel 1 (
-    echo [错误] tag 格式不对，应为 v1.2.3 这种形式：%TAG%
+rem 兼容两段(v2.2)与三段(v2.2.0)；findstr 不支持可选分组，故用标志变量
+set "TAGOK="
+echo %TAG%| findstr /r "^v[0-9][0-9]*\.[0-9][0-9]*$" >nul && set "TAGOK=1"
+echo %TAG%| findstr /r "^v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$" >nul && set "TAGOK=1"
+if not defined TAGOK (
+    echo [错误] tag 格式不对，应为 v2.2 或 v2.2.0 这种形式：%TAG%
     goto :fail
 )
 

@@ -49,33 +49,46 @@
 
 ## 4. 运行时需要的文件（分发包内容）
 
+> 下表针对 **CI 产出的便携包 `osgb2tiles-win64.zip`**（解压后为扁平目录 `osgb2tiles-win64\`）。
+> 旧离线编译包的 `1-run\` / `2-src\` 布局与此不同，见 `docs/PORTABLE_PACKAGE.md`。
+
 | 项 | 数量 | 缺失后果 |
 |---|---|---|
 | `osgb2tiles.exe` | 1 | — |
 | `osgb_viewer.exe` | 1 | 无法预览 |
 | `启动PythonGUI.cmd` + `osgb2tiles_gui.py` + `python\`（内置便携 Python） | 1 组 | 没有完整 Python GUI（推荐入口） |
 | `启动GUI.cmd` + `Osgb2TilesGUI.ps1` | 2 | 没有轻量 PowerShell 界面（备用） |
-| `*.dll` | 60 | 启动即报「缺少 xxx.dll」 |
+| `*.dll`（顶层） | 61 | 启动即报「缺少 xxx.dll」 |
 | `osgPlugins-3.6.5\` | 91 个文件 | `Could not find plugin to read objects` |
 | `proj\`（含 `proj.db`） | 29 个文件 | `proj.db not found`、拿不到原点经纬度 |
 | `gdal\` | 169 个文件 | GDAL 部分驱动缺失 |
-| MSVC 运行库 `msvcp140.dll` 等 | 随 `*.dll` | 目标机需自行装 VC++ 2015-2022 运行库 |
+| MSVC 运行库（`msvcp140*.dll` / `vcruntime140*.dll` / `concrt140.dll` / `vccorlib140.dll`，共 10 个） | 已含在上方 61 个 `*.dll` 内 | **目标机无需另装 VC++ 运行库**；若被误删则启动报 `0xC0000135` |
 
-合计约 355 个文件 / 99 MB。
+合计 **3710 个文件 / 185.7 MB**（解压后），发布 zip 约 **66.3 MB**。
+其中 `python\` 约 3363 个文件 / 86 MB（内置便携 Python 3.12.10，本地解压实测）——
+这是体积相比旧离线包口径（355 文件 / 99 MB）大幅增长的原因。
+
+> 总数取自 CI「打包」步骤的实测输出（构建 #18，提交 `95ebe05`）。依赖或 Python 版本变化时会变，
+> 以当次构建日志为准；包内 `BUILD-INFO.txt` 记录该包由哪次提交 / 哪次运行编译。
 
 ## 5. 校验依赖是否齐全
 
-```powershell
-# 分发包自检（1-run 目录）
-& "<包>\verify.ps1"
-```
-
-或在任意机器上手工检查：
+CI 便携包**不含** `verify.ps1`（该脚本属旧离线包，从未入库、CI 也不打包）。
+在解压后的 `osgb2tiles-win64\` 目录内直接检查：
 
 ```powershell
-Test-Path .\proj\proj.db                 # 必须 True
-Test-Path .\osgPlugins-3.6.5\osgdb_osgb.dll   # 必须 True
-(Get-ChildItem *.dll).Count              # 应为 60
+Test-Path .\proj\proj.db                      # 必须 True
+Test-Path .\osgPlugins-3.6.5\osgdb_osg.dll    # 必须 True（注册 .osg/.osgb 的读取插件）
+(Get-ChildItem *.dll).Count                   # 应为 61
+Test-Path .\python\pythonw.exe                # 必须 True（内置便携 Python）
+
+# 便携 Python 与 GUI 依赖自检（CI 打包时已跑过同样检查）
+.\python\python.exe -c "import tkinter, pyproj; print('python OK')"
+
+# CLI 自检
+.\osgb2tiles.exe --help
 ```
+
+包内 `BUILD-INFO.txt` 可确认该包由哪次提交 / 哪次 CI 运行编译。
 
 > AI生成
