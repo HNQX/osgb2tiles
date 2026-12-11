@@ -7,8 +7,8 @@
 | 事件 | 行为 |
 |---|---|
 | 推送到 `main` | 编译 → 内置便携 Python → 上传 artifact → **更新滚动 Release `latest`** |
-| 推送 `v*` 标签 | 编译 → 内置便携 Python → 上传 artifact（当前工作流不更新 Release） |
-| 手动 `workflow_dispatch` | 编译 → 内置便携 Python → 上传 artifact（当前工作流不更新 Release） |
+| 推送 `v*` 标签 | 编译 → 内置便携 Python → 上传 artifact → **更新滚动 Release `latest`**（标题带标签名） |
+| 手动 `workflow_dispatch` | 编译 → 内置便携 Python → 上传 artifact → **更新滚动 Release `latest`** |
 
 ## 干了些啥
 
@@ -26,7 +26,10 @@
 5. CMake 配置（**Ninja** + Release，runner 自带；不用 NMake 以免与多配置输出目录冲突）→ `cmake --build` → 冒烟测试（`--help`、`proj.db`、`osgPlugins-*`）。
 6. 用官方 Python 3.12.10 安装器在 runner 上铺出便携运行时，`pip install -r requirements-gui.txt`（pyproj），自检 `tkinter` / `pyproj`。
 7. 打包 `build\bin` + `gui\` + `python\` + `osgb2tiles_gui.py` + 图标 + `docs\使用说明.md` → `osgb2tiles-win64.zip` + `.sha256`。
-8. `actions/upload-artifact@v4` 保留 30 天；`gh release` 更新 `latest`（标题带时间与提交号，附件 `--clobber` 覆盖）。
+8. `actions/upload-artifact@v4` 保留 30 天。
+9. 独立 `release` job（ubuntu-latest，`needs: windows`）下载 artifact，`gh release` 更新 `latest`：
+   标题带时间与提交号（标签构建带标签名），附件 `--clobber` 覆盖；并发组 `release-latest-update`
+   全局串行，main 推送与打标签并行构建时排队更新，避免 zip / sha256 交叉覆盖。
 
 ## 耗时预期
 
@@ -48,9 +51,9 @@
 
 ## 想出新版本号怎么办
 
-- **滚动 latest（当前策略）**：地址固定，永远是最新一次 `main` 构建。
-- 想留历史版本：`git tag v1.0.5 && git push origin v1.0.5`，同时会重跑一次编译并更新 `latest`。
-  若要"每个 tag 各自一个 Release"，把 workflow 里 `Update rolling release` 步骤的 `$tag` 改成 `$env:GITHUB_REF_NAME` 即可。
+- **滚动 latest（当前策略）**：地址固定，永远是最新一次完成的构建（main 推送 / `v*` 标签 / 手动触发）。
+- 想留历史版本：`git tag v1.0.5 && git push origin v1.0.5`，会重跑一次编译并更新 `latest`（标题带标签名）。
+  若要"每个 tag 各自一个 Release"，把 `release` job「更新滚动 Release」步骤里的 `$tag` 改成 `$env:GITHUB_REF_NAME` 即可。
 
 ## 常见失败排查
 
@@ -63,13 +66,13 @@
 | 编译 | ninja 报错 | 见 BUILD_WINDOWS.md 常见坑 |
 | 打包 | `Compress-Archive` 报路径过长 | 已用 `dist\osgb2tiles-win64` 短路径，若改目录名请保持短 |
 | Python | 安装器退出码非 0 / pip 失败 | 检查 python.org 下载与网络；重跑。便携 Python 目标目录为工作区 `python\`，不应提交进 Git |
-| 发布 | `gh release ...` 403 | 确认 job 有 `permissions: contents: write` |
+| 发布 | `gh release ...` 403 / 下载 artifact 失败 | 确认 `release` job 有 `permissions: contents: write` 与 `actions: read` |
 
 ## 运行环境
 
 - `runs-on: windows-2022`（**不要用 `windows-latest`**：现在会落到 VS2026 预览镜像，vcpkg baseline 与 MSVC 14.5x 组合未经验证）。
 - 生成器用 **Ninja**：单配置，`CMAKE_RUNTIME_OUTPUT_DIRECTORY=build/bin` 直接生效；
   换成 "Visual Studio 17 2022" 多配置时产物会跑到 `build/bin/Release`，与本项目的部署规则（把插件/proj 拷到 `build/bin`）不一致。
-- 两个并行构建会互相取消（`concurrency.cancel-in-progress`），改完文档别急着连推，等当前构建跑完。
+- main 推送的并行构建会互相取消（`concurrency.cancel-in-progress`），标签构建按标签排队；Release 更新由 `release` job 的并发组全局串行，不会互相覆盖附件。改完文档别急着连推，等当前构建跑完。
 
 > AI生成

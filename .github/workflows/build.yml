@@ -4,6 +4,7 @@ name: Windows Build & Release
 #   * 推送到 main          -> 编译 + 更新滚动 Release（latest 标签）
 #   * 打 v* 标签           -> 编译 + 更新滚动 Release
 #   * 手动 workflow_dispatch -> 编译 + 更新滚动 Release
+# Release 更新在独立的 release job 里全局串行，main 推送与打标签并行也不会互相覆盖附件
 on:
   push:
     branches: [main]
@@ -28,7 +29,8 @@ jobs:
     timeout-minutes: 300
 
     permissions:
-      contents: write
+      # 构建 job 只需 checkout 的读权限；发布由下方 release job 负责
+      contents: read
 
     steps:
       - name: Checkout
@@ -197,18 +199,49 @@ jobs:
             osgb2tiles-win64.zip.sha256
           retention-days: 30
 
+  release:
+    name: 更新滚动 Release（latest）
+    needs: windows
+    # 推送 main、v* 标签、手动构建都更新 Release；与顶部触发说明一致
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 所有 Release 更新全局串行：main 推送与打标签并行构建时排队执行，
+    # 避免两个运行交叉覆盖 zip / sha256 导致校验和不匹配
+    concurrency:
+      group: release-latest-update
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: osgb2tiles-win64
+          path: dist
+
       - name: 更新滚动 Release（latest）
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = 'latest'
-          $title = 'osgb2tiles Windows x64 — 构建 {0} ({1})' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), $env:GITHUB_SHA.Substring(0, 7)
+          $short = $env:GITHUB_SHA.Substring(0, 7)
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            # 标签构建：标题带版本号，如 "osgb2tiles Windows x64 — v0.2.2 (388c402)"
+            $title = 'osgb2tiles Windows x64 — {0} ({1})' -f $env:GITHUB_REF_NAME, $short
+          } else {
+            $title = 'osgb2tiles Windows x64 — 构建 {0} ({1})' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), $short
+          }
           $notes = @(
             'Windows x64 免安装版，由 GitHub Actions 自动编译并打包。'
             ''
             ('- 提交: `{0}`' -f $env:GITHUB_SHA)
+            ('- 分支/标签: `{0}`' -f $env:GITHUB_REF_NAME)
             ('- 运行记录: {0}/{1}/actions/runs/{2}' -f $env:GITHUB_SERVER_URL, $env:GITHUB_REPOSITORY, $env:GITHUB_RUN_ID)
             ('- 编译器: MSVC x64 / 依赖: vcpkg baseline `{0}`' -f $env:VCPKG_BASELINE)
             '- 校验: 下载后对比 osgb2tiles-win64.zip.sha256'
@@ -216,20 +249,21 @@ jobs:
             ''
             '解压后双击 `启动PythonGUI.cmd` 运行完整 Python GUI；轻量 PowerShell 界面可用 `启动GUI.cmd`。命令行调用 `osgb2tiles.exe`。'
             ''
-            '本 Release 由每次推送自动覆盖更新，固定下载地址不变。'
+            '本 Release 由推送 main、打 v* 标签或手动构建自动覆盖更新，固定下载地址不变。'
           ) -join "`n"
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
             # 注意：不能加 --prerelease。标记为 pre-release 的 Release 不会出现在
             # /releases/latest 里，导致 README 里写死的固定下载地址 404。
-            gh release create $tag --target main --latest --title "$title" --notes "$notes"
+            # --target 用本次构建的提交，main / 标签 / 手动触发都正确
+            gh release create $tag --target $env:GITHUB_SHA --latest --title "$title" --notes "$notes"
           } else {
             # --prerelease=false：把历史版本遗留的 pre-release 标记纠正回来
             gh release edit $tag --latest --prerelease=false --title "$title" --notes "$notes"
           }
           if ($LASTEXITCODE -ne 0) { throw '创建/编辑 Release 失败' }
 
-          gh release upload $tag osgb2tiles-win64.zip osgb2tiles-win64.zip.sha256 --clobber
+          gh release upload $tag dist/osgb2tiles-win64.zip dist/osgb2tiles-win64.zip.sha256 --clobber
           if ($LASTEXITCODE -ne 0) { throw '上传 Release 附件失败' }
           Write-Host "已更新 Release: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$tag"

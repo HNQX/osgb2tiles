@@ -12,7 +12,7 @@
 
 ## A. GitHub Actions（推荐）
 
-推送即编译，产物是一个 `osgb2tiles-win64.zip`，并自动更新 `latest` Release。详见 [CI.md](CI.md)。
+推送 `main`、打 `v*` 标签或手动触发即编译，产物是一个 `osgb2tiles-win64.zip`，并自动更新 `latest` Release。详见 [CI.md](CI.md)。
 
 ---
 
@@ -95,3 +95,5 @@ nmake
 - `VCPKG_MANIFEST_MODE=OFF` 是关键：直接用包内已编译好的依赖，跳过 `vcpkg install`（不联网、不做 ABI 校验）。
 - 编译完成后自动把新 exe 同步到 `1-run\`。
 - 移植包结构见 [移植说明](PORTABLE_PACKAGE.md)。
+
+> AI生成
