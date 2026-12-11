@@ -191,6 +191,13 @@ bool TextureProcessor::process(TileNode &node) {
     }
   }
 
+  // 正常写出只使用各 SubMesh 的 encodedData。这里直接返回，避免再把
+  // 第一张纹理作为“兼容主纹理”重复加载、缩放；主纹理由调用方仅在
+  // 无 SubMesh 的旧回退路径中编码。
+  if (!node.subMeshes.empty()) {
+    return true;
+  }
+
   // ── 向后兼容：处理主纹理（无 subMeshes 时使用）──────────────────
   if (!node.textureData.empty() && node.texWidth > 0 && node.texHeight > 0) {
     if (cfg_.maxTextureSize > 0 && (node.texWidth > cfg_.maxTextureSize ||

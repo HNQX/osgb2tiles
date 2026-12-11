@@ -14,6 +14,8 @@
 #include <webp/encode.h>
 #include <webp/decode.h>
 
+#include <sstream>
+
 // KTX2 Basis Universal 解码（用于根节点合并时读取 KTX2 纹理）
 #ifdef HAVE_KTX
 #include <ktx.h>
@@ -1014,19 +1016,15 @@ bool TopLevelMerger::writeMergedTile(const MergedMesh &mesh,
     return gltf.WriteGltfSceneToFile(&model, toUtf8Path(outPath), true, true, false, true);
   }
 
-  // 写 B3DM：先生成 GLB，再加 B3DM 头
-  std::string tmpGlb = outPath + ".tmp.glb";
+  // B3DM 直接在内存中组装，避免临时 GLB 的写入、读回和删除。
+  std::ostringstream glbStream(std::ios::out | std::ios::binary);
   {
     tinygltf::TinyGLTF gltf;
-    if (!gltf.WriteGltfSceneToFile(&model, toUtf8Path(tmpGlb), true, true, false, true))
+    if (!gltf.WriteGltfSceneToStream(&model, glbStream, false, true))
       return false;
   }
-
-  std::ifstream in(tmpGlb, std::ios::binary);
-  std::vector<uint8_t> glbData((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
-  in.close();
-  fs::remove(tmpGlb);
+  const std::string glbBytes = glbStream.str();
+  std::vector<uint8_t> glbData(glbBytes.begin(), glbBytes.end());
 
   // B3DM 头
   json ftJson;

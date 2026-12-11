@@ -189,6 +189,45 @@ static void collectPagedLODChildren(osg::Node *root, const std::string &baseDir,
   }
 }
 
+// 各阶段累计耗时（微秒）。流水线阶段由多个工作线程并发累加，
+// 因而表示工作线程总耗时，不应直接解释为墙钟时间。
+struct StageTimings {
+  std::atomic<long long> readUs{0};
+  std::atomic<long long> extractUs{0};
+  std::atomic<long long> geometryUs{0};
+  std::atomic<long long> textureUs{0};
+  std::atomic<long long> writeUs{0};
+  std::atomic<long long> rootMergeUs{0}; // 根合并单独记录墙钟时间
+};
+
+class StageTimer {
+public:
+  explicit StageTimer(std::atomic<long long> &elapsedUs)
+      : elapsedUs_(elapsedUs), start_(std::chrono::steady_clock::now()) {}
+
+  ~StageTimer() {
+    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+                             std::chrono::steady_clock::now() - start_)
+                             .count();
+    elapsedUs_.fetch_add(static_cast<long long>(elapsed),
+                         std::memory_order_relaxed);
+  }
+
+  StageTimer(const StageTimer &) = delete;
+  StageTimer &operator=(const StageTimer &) = delete;
+
+private:
+  std::atomic<long long> &elapsedUs_;
+  std::chrono::steady_clock::time_point start_;
+};
+
+static std::string stageSeconds(const std::atomic<long long> &elapsedUs) {
+  return std::to_string(
+             static_cast<double>(elapsedUs.load(std::memory_order_relaxed)) /
+             1000000.0) +
+         "s";
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // 单个节点转换：.osgb → .b3dm / .glb
 // ────────────────────────────────────────────────────────────────────────────
@@ -215,7 +254,9 @@ static bool convertOsgbFile(const std::string &osgbPath,
 
   TextureProcessor texProc(cfg);
   texProc.process(node);
-  auto texData = texProc.encode(node);
+  std::vector<uint8_t> texData;
+  if (node.subMeshes.empty())
+    texData = texProc.encode(node);
   auto mimeType = texProc.mimeType();
 
   GlbWriter writer(cfg);
@@ -277,18 +318,29 @@ struct WorkItem {
 /// 纯CPU处理阶段（不调用osgDB，无全局锁）
 /// 由 Worker 线程并行执行：simplify → transform → encode texture → write GLB
 static bool processAlreadyLoaded(TileNode &node, const std::string &outFile,
-                                 const ConvertConfig &cfg) {
-  MeshSimplifier simplifier(cfg);
-  simplifier.simplify(node);
+                                 const ConvertConfig &cfg,
+                                 StageTimings &timings) {
+  {
+    StageTimer timer(timings.geometryUs);
+    MeshSimplifier simplifier(cfg);
+    simplifier.simplify(node);
 
-  GeometryConverter converter(cfg);
-  converter.transform(node);
+    GeometryConverter converter(cfg);
+    converter.transform(node);
+  }
 
-  TextureProcessor texProc(cfg);
-  texProc.process(node);
-  auto texData = texProc.encode(node);
-  auto mimeType = texProc.mimeType();
+  std::vector<uint8_t> texData;
+  std::string mimeType;
+  {
+    StageTimer timer(timings.textureUs);
+    TextureProcessor texProc(cfg);
+    texProc.process(node);
+    if (node.subMeshes.empty())
+      texData = texProc.encode(node);
+    mimeType = texProc.mimeType();
+  }
 
+  StageTimer timer(timings.writeUs);
   GlbWriter writer(cfg);
   return writer.write(node, texData, mimeType, outFile);
 }
@@ -382,7 +434,7 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
                                 const std::string &globalOutputDir,
                                 const ConvertConfig &cfg, ThreadPool &pool,
                                 std::atomic<int> &totalConverted,
-                                std::mutex &logMtx) {
+                                std::mutex &logMtx, StageTimings &timings) {
   BlockResult result;
   result.blockName = fs::path(rootOsgbPath).stem().string();
 
@@ -452,7 +504,11 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
         return node;
       }
 
-      auto osgNode = reader1.readFile(osgbPath);
+      osg::ref_ptr<osg::Node> osgNode;
+      {
+        StageTimer timer(timings.readUs);
+        osgNode = reader1.readFile(osgbPath);
+      }
       if (!osgNode.valid()) {
         visiting.erase(osgbPath);
         return node;
@@ -508,8 +564,13 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
         witem.node.osgbPath = nitem.osgbPath;
         witem.node.level = 0;
         witem.outFile = nitem.outFile;
-        if (extractor.extractFromNode(nitem.osgNode, nitem.osgbPath,
-                                      witem.node)) {
+        bool extracted = false;
+        {
+          StageTimer timer(timings.extractUs);
+          extracted = extractor.extractFromNode(nitem.osgNode, nitem.osgbPath,
+                                                witem.node);
+        }
+        if (extracted) {
           workQueue.push(std::move(witem));
         }
       }
@@ -523,7 +584,7 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
     workerFuts.emplace_back(pool.submit([&]() {
       WorkItem item;
       while (workQueue.pop(item)) {
-        if (processAlreadyLoaded(item.node, item.outFile, cfg))
+        if (processAlreadyLoaded(item.node, item.outFile, cfg, timings))
           ++ok;
         else
           ++fail;
@@ -991,6 +1052,7 @@ int main(int argc, char *argv[]) {
   ThreadPool pool(static_cast<size_t>(cfg.threads));
   std::atomic<int> totalConverted{0};
   std::mutex logMtx;
+  StageTimings stageTimings;
 
   std::vector<BlockResult> blockResults;
   int blockIdx = 0;
@@ -999,7 +1061,7 @@ int main(int argc, char *argv[]) {
     LOG_INFO("[Block " + std::to_string(blockIdx) + "/" +
              std::to_string(rootNodes.size()) + "] Processing: " + rn.nodeId);
     auto br = processBlock(rn.osgbPath, cfg.outputPath, cfg, pool,
-                           totalConverted, logMtx);
+                           totalConverted, logMtx, stageTimings);
     blockResults.push_back(std::move(br));
   }
 
@@ -1146,8 +1208,15 @@ int main(int argc, char *argv[]) {
           cfg.outputPath + "/Data/" + blockDirName + "/" + blockDirName + ext;
       mergeInfos.push_back(std::move(mi));
     }
+    auto mergeStart = std::chrono::steady_clock::now();
     TopLevelMerger merger;
-    if (!merger.merge(mergeInfos, cfg, cfg.outputPath)) {
+    const bool mergeSucceeded = merger.merge(mergeInfos, cfg, cfg.outputPath);
+    stageTimings.rootMergeUs.fetch_add(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - mergeStart)
+            .count(),
+        std::memory_order_relaxed);
+    if (!mergeSucceeded) {
       LOG_WARN("根节点合并失败，但基础转换数据完好");
     }
   }
@@ -1165,6 +1234,13 @@ int main(int argc, char *argv[]) {
            std::to_string(blockResults.size()) +
            "  总转换节点: " + std::to_string(totalConverted) +
            "  总耗时: " + std::to_string(static_cast<int>(elapsed)) + "s");
+  LOG_INFO("阶段耗时（读取/提取/几何/纹理/写出为工作线程累计，非墙钟时间）:");
+  LOG_INFO("  OSGB读取: " + stageSeconds(stageTimings.readUs) +
+           "  几何提取: " + stageSeconds(stageTimings.extractUs));
+  LOG_INFO("  几何处理: " + stageSeconds(stageTimings.geometryUs) +
+           "  纹理处理: " + stageSeconds(stageTimings.textureUs));
+  LOG_INFO("  GLB/B3DM组装与写出: " + stageSeconds(stageTimings.writeUs));
+  LOG_INFO("  根合并（墙钟）: " + stageSeconds(stageTimings.rootMergeUs));
   LOG_INFO("输出目录: " + cfg.outputPath);
 
   return succeededBlocks > 0 ? 0 : 1;

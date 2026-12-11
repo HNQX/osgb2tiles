@@ -31,11 +31,12 @@ public:
 private:
     ConvertConfig cfg_;
 
-    /// 写入纯 GLB 格式
+    /// 写入纯 GLB 格式；glbData 非空时仅序列化到内存，不创建文件。
     bool writeGlb(const TileNode& node,
                   const std::vector<uint8_t>& texData,
                   const std::string& mimeType,
-                  const std::string& outPath);
+                  const std::string& outPath,
+                  std::vector<uint8_t>* glbData = nullptr);
 
     /// 在 GLB 基础上加 B3DM 头
     bool writeB3dm(const TileNode& node,

@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <cstring>
 #include <cassert>
+#include <sstream>
 
 #ifdef HAVE_DRACO
 #  include <draco/compression/encode.h>
@@ -95,7 +96,8 @@ bool GlbWriter::write(const TileNode& node,
 bool GlbWriter::writeGlb(const TileNode& node,
                           const std::vector<uint8_t>& texData,
                           const std::string& mimeType,
-                          const std::string& outPath)
+                          const std::string& outPath,
+                          std::vector<uint8_t>* glbData)
 {
     tinygltf::Model model;
     tinygltf::Scene scene;
@@ -370,8 +372,22 @@ bool GlbWriter::writeGlb(const TileNode& node,
     model.asset.version   = "2.0";
     model.asset.generator = "osgb2tiles 1.0";
 
-    // ── 写入 GLB ─────────────────────────────────────────────────
+    // ── 序列化 GLB：B3DM 走内存，独立 GLB 保留原有文件路径处理 ────────
     tinygltf::TinyGLTF gltf;
+    if (glbData) {
+        std::ostringstream glbStream(std::ios::out | std::ios::binary);
+        bool ok = gltf.WriteGltfSceneToStream(&model, glbStream,
+                                              false,  // prettyPrint
+                                              true);  // writeBinary
+        if (!ok) {
+            LOG_ERROR("Failed to serialize GLB: " + outPath);
+            return false;
+        }
+        const std::string bytes = glbStream.str();
+        glbData->assign(bytes.begin(), bytes.end());
+        return true;
+    }
+
     bool ok = gltf.WriteGltfSceneToFile(&model, toUtf8Path(outPath),
                                          true,   // embedImages
                                          true,   // embedBuffers
@@ -388,16 +404,9 @@ bool GlbWriter::writeB3dm(const TileNode& node,
                            const std::string& mimeType,
                            const std::string& outPath)
 {
-    // 先生成 GLB 到内存（使用临时文件路径）
-    std::string tmpGlb = outPath + ".tmp.glb";
-    if (!writeGlb(node, texData, mimeType, tmpGlb)) return false;
-
-    // 读取 GLB
-    std::ifstream in(tmpGlb, std::ios::binary);
-    std::vector<uint8_t> glbData((std::istreambuf_iterator<char>(in)),
-                                   std::istreambuf_iterator<char>());
-    in.close();
-    fs::remove(tmpGlb);
+    // GLB 直接序列化到内存，避免每个瓦片临时 GLB 的写、读、删开销。
+    std::vector<uint8_t> glbData;
+    if (!writeGlb(node, texData, mimeType, outPath, &glbData)) return false;
 
     // ── B3DM 头组装 ─────────────────────────────────────
     // FeatureTable JSON：包含 RTC_CENTER（参考数据标准做法）
