@@ -79,7 +79,7 @@
 | **OSGB 预览** | 两种模式：OSG 原生浏览器（推荐）或 Three.js WebGL 预览 |
 | **3D Tiles 预览** | 内置 Cesium 本地预览，含渲染性能控制面板（SSE/内存/请求数/全局误差可调） |
 | **深色主题** | Catppuccin Mocha 风格暗色界面 |
-| **独立打包** | PyInstaller 打包为 exe，无需 Python 环境 |
+| **内置便携 Python** | Release 包内置 Python 3.12（含 tkinter / pyproj），双击 `启动PythonGUI.cmd` 即用，无需安装 Python |
 
 ---
 
@@ -168,9 +168,14 @@ RGB 像素数据
 ### 方式一：使用 GUI（推荐）
 
 ```bat
+:: Release 包推荐：双击启动器（内置便携 Python，无需安装）
+启动PythonGUI.cmd
+
+:: 轻量 PowerShell 界面（备用）
+启动GUI.cmd
+
+:: 源码调试时也可显式调用 Python
 python osgb2tiles_gui.py
-:: 或直接运行打包版：
-osgb2tiles_gui.exe
 ```
 
 ### 方式二：命令行
@@ -379,3 +384,5 @@ npx http-server D:\output\3DTiles --cors -p 8080
 ## 许可证
 
 本项目采用 [MIT License](LICENSE) 开源。
+
+> AI生成

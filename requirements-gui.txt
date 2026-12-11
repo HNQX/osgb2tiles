@@ -1,0 +1,4 @@
+# Python GUI runtime dependencies bundled into the Windows release.
+# tkinter is provided by the official Python installer used in CI.
+# pyproj is required by the GUI's Bursa-Wolf seven-parameter transform.
+pyproj>=3.6,<4

@@ -15,6 +15,7 @@ dist/
 # Dependency & cache
 # =========================
 vcpkg_installed/
+python/
 __pycache__/
 *.pyc
 
@@ -83,6 +84,7 @@ cesium/
 # =========================
 # Temp / test
 # =========================
+.temp/
 test_*.obj
 *.tmp
 

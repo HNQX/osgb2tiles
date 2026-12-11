@@ -6,9 +6,9 @@
 
 | 事件 | 行为 |
 |---|---|
-| 推送到 `main` | 编译 → 上传 artifact → **更新滚动 Release `latest`** |
-| 推送 `v*` 标签 | 同上（并发不取消，保证 tag 版一定跑完） |
-| 手动 `workflow_dispatch` | 编译 → 上传 artifact（不更新 Release） |
+| 推送到 `main` | 编译 → 内置便携 Python → 上传 artifact → **更新滚动 Release `latest`** |
+| 推送 `v*` 标签 | 编译 → 内置便携 Python → 上传 artifact（当前工作流不更新 Release） |
+| 手动 `workflow_dispatch` | 编译 → 内置便携 Python → 上传 artifact（当前工作流不更新 Release） |
 
 ## 干了些啥
 
@@ -24,8 +24,9 @@
 4. `actions/cache@v4` 缓存 vcpkg **二进制包**（`VCPKG_BINARY_SOURCES=clear;files,...`）。
    命中缓存时 gdal / osg / ktx 等不再重编。
 5. CMake 配置（**Ninja** + Release，runner 自带；不用 NMake 以免与多配置输出目录冲突）→ `cmake --build` → 冒烟测试（`--help`、`proj.db`、`osgPlugins-*`）。
-6. 打包 `build\bin` + `gui\` + `docs\使用说明.md` → `osgb2tiles-win64.zip` + `.sha256`。
-7. `actions/upload-artifact@v4` 保留 30 天；`gh release` 更新 `latest`（标题带时间与提交号，附件 `--clobber` 覆盖）。
+6. 用官方 Python 3.12.10 安装器在 runner 上铺出便携运行时，`pip install -r requirements-gui.txt`（pyproj），自检 `tkinter` / `pyproj`。
+7. 打包 `build\bin` + `gui\` + `python\` + `osgb2tiles_gui.py` + 图标 + `docs\使用说明.md` → `osgb2tiles-win64.zip` + `.sha256`。
+8. `actions/upload-artifact@v4` 保留 30 天；`gh release` 更新 `latest`（标题带时间与提交号，附件 `--clobber` 覆盖）。
 
 ## 耗时预期
 
@@ -61,6 +62,7 @@
 | 配置 | `find_package(OpenSceneGraph)` 失败 | vcpkg 安装未完成，检查配置步骤是否提前退出 |
 | 编译 | ninja 报错 | 见 BUILD_WINDOWS.md 常见坑 |
 | 打包 | `Compress-Archive` 报路径过长 | 已用 `dist\osgb2tiles-win64` 短路径，若改目录名请保持短 |
+| Python | 安装器退出码非 0 / pip 失败 | 检查 python.org 下载与网络；重跑。便携 Python 目标目录为工作区 `python\`，不应提交进 Git |
 | 发布 | `gh release ...` 403 | 确认 job 有 `permissions: contents: write` |
 
 ## 运行环境
@@ -69,3 +71,5 @@
 - 生成器用 **Ninja**：单配置，`CMAKE_RUNTIME_OUTPUT_DIRECTORY=build/bin` 直接生效；
   换成 "Visual Studio 17 2022" 多配置时产物会跑到 `build/bin/Release`，与本项目的部署规则（把插件/proj 拷到 `build/bin`）不一致。
 - 两个并行构建会互相取消（`concurrency.cancel-in-progress`），改完文档别急着连推，等当前构建跑完。
+
+> AI生成

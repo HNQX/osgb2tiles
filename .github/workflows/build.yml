@@ -134,6 +134,23 @@ jobs:
           Write-Host "运行期 DLL: $dll 个"
           if ($dll -lt 40) { throw "DLL 数量异常: $dll" }
 
+      - name: 内置便携 Python（GUI 免安装）
+        shell: pwsh
+        run: |
+          $ver = '3.12.10'
+          $exe = "$env:RUNNER_TEMP\python-installer.exe"
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$ver/python-$ver-amd64.exe" -OutFile $exe
+          $target = "$env:GITHUB_WORKSPACE\python"
+          $p = Start-Process -FilePath $exe -ArgumentList '/quiet','InstallAllUsers=0',"TargetDir=$target",'Include_launcher=0','Include_test=0','Include_doc=0','SimpleInstall=1' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Python installer exit $($p.ExitCode)" }
+          & "$target\python.exe" -m pip install --no-cache-dir -r requirements-gui.txt
+          if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
+          # 瘦身：去掉运行时用不到的测试套件与 IDLE
+          Remove-Item -Recurse -Force "$target\Lib\test" -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "$target\Lib\idlelib" -ErrorAction SilentlyContinue
+          & "$target\python.exe" -c "import tkinter, pyproj; print('python bundle OK')"
+          if ($LASTEXITCODE -ne 0) { throw 'python bundle self-check failed' }
+
       - name: 打包
         shell: pwsh
         run: |
@@ -143,6 +160,9 @@ jobs:
           Copy-Item 'gui\*' $dist -Force
           Copy-Item 'docs\使用说明.md' $dist -Force
           if (Test-Path 'osgb2tiles_gui.py') { Copy-Item 'osgb2tiles_gui.py' $dist -Force }
+          if (Test-Path 'osgb2tiles_gui.ico') { Copy-Item 'osgb2tiles_gui.ico' $dist -Force }
+          if (Test-Path 'requirements-gui.txt') { Copy-Item 'requirements-gui.txt' $dist -Force }
+          Copy-Item 'python' $dist -Recurse -Force
 
           @(
             ('构建时间 : {0}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
@@ -151,10 +171,16 @@ jobs:
             ('运行记录 : {0}/{1}/actions/runs/{2}' -f $env:GITHUB_SERVER_URL, $env:GITHUB_REPOSITORY, $env:GITHUB_RUN_ID)
             ('编译器   : MSVC x64')
             ('依赖     : vcpkg baseline {0}' -f $env:VCPKG_BASELINE)
+            ('Python   : 3.12.10 内置便携版（tkinter / pyproj）')
           ) | Set-Content "$dist\BUILD-INFO.txt" -Encoding UTF8
 
           $files = Get-ChildItem $dist -Recurse -File
           Write-Host ('打包 {0} 个文件，{1:N1} MB' -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB))
+
+          if (-not (Test-Path "$dist\启动PythonGUI.cmd")) { throw '缺少 Python GUI 启动器' }
+          if (-not (Test-Path "$dist\python\pythonw.exe")) { throw '缺少便携 Python pythonw.exe' }
+          & "$dist\python\python.exe" -c "import tkinter, pyproj; print('package python OK')"
+          if ($LASTEXITCODE -ne 0) { throw 'package python self-check failed' }
 
           Remove-Item osgb2tiles-win64.zip -ErrorAction SilentlyContinue
           Compress-Archive -Path "$dist\*" -DestinationPath 'osgb2tiles-win64.zip' -CompressionLevel Optimal
@@ -186,8 +212,9 @@ jobs:
             ('- 运行记录: {0}/{1}/actions/runs/{2}' -f $env:GITHUB_SERVER_URL, $env:GITHUB_REPOSITORY, $env:GITHUB_RUN_ID)
             ('- 编译器: MSVC x64 / 依赖: vcpkg baseline `{0}`' -f $env:VCPKG_BASELINE)
             '- 校验: 下载后对比 osgb2tiles-win64.zip.sha256'
+            '- Python: 内置便携版 3.12.10（含 tkinter / pyproj），无需安装 Python'
             ''
-            '解压后双击 `Osgb2TilesGUI.exe` 运行，或命令行调用 `osgb2tiles.exe`。'
+            '解压后双击 `启动PythonGUI.cmd` 运行完整 Python GUI；轻量 PowerShell 界面可用 `启动GUI.cmd`。命令行调用 `osgb2tiles.exe`。'
             ''
             '本 Release 由每次推送自动覆盖更新，固定下载地址不变。'
           ) -join "`n"
