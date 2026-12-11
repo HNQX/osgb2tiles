@@ -1,0 +1,4 @@
+# 发布脚本必须保留 CRLF：core.autocrlf=true 会把 CRLF 规范化成 LF 存入仓库，
+# 而 LF-only 的批处理在 cmd 下 goto/标签解析会失败（本脚本依赖 goto :cancel / :fail）。
+# 仅对该文件关闭文本规范化，不影响仓库其余 .bat。
+发布新版本.bat -text
