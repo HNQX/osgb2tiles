@@ -53,7 +53,8 @@
 |---|---|---|
 | `osgb2tiles.exe` | 1 | — |
 | `osgb_viewer.exe` | 1 | 无法预览 |
-| `Osgb2TilesGUI.exe` / `Osgb2TilesGUI.ps1` / `启动GUI.cmd` | 3 | 没有图形界面 |
+| `启动PythonGUI.cmd` + `osgb2tiles_gui.py` + `python\`（内置便携 Python） | 1 组 | 没有完整 Python GUI（推荐入口） |
+| `启动GUI.cmd` + `Osgb2TilesGUI.ps1` | 2 | 没有轻量 PowerShell 界面（备用） |
 | `*.dll` | 60 | 启动即报「缺少 xxx.dll」 |
 | `osgPlugins-3.6.5\` | 91 个文件 | `Could not find plugin to read objects` |
 | `proj\`（含 `proj.db`） | 29 个文件 | `proj.db not found`、拿不到原点经纬度 |
@@ -76,3 +77,5 @@ Test-Path .\proj\proj.db                 # 必须 True
 Test-Path .\osgPlugins-3.6.5\osgdb_osgb.dll   # 必须 True
 (Get-ChildItem *.dll).Count              # 应为 60
 ```
+
+> AI生成

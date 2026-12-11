@@ -1,4 +1,23 @@
 ; ─────────────────────────────────────────────────────────────
+; 【已弃用 / DEPRECATED】仅作历史遗留保留，不在自动发布链路内。
+;
+; 当前唯一分发形态是 CI 产出的便携包 osgb2tiles-win64.zip：
+;   https://github.com/HNQX/osgb2tiles/releases/latest/download/osgb2tiles-win64.zip
+; 包内已内置便携 Python 3.12.10（含 tkinter / pyproj），解压后双击
+; 「启动PythonGUI.cmd」即可运行完整 GUI：无需安装器、无需管理员权限、
+; 无需另装 Python 或 VC++ 运行库。
+;
+; 本脚本当前不可复现，阻塞点：
+;   1. GUI 入口依赖 osgb2tiles_gui.exe（PyInstaller 产物），
+;      但 osgb2tiles_gui.spec 从未提交入库，无法生成该 exe
+;   2. 第 [Files] 段必需 build\bin\vcredist_x64.exe，
+;      该文件不在仓库、CI 也不产出，ISCC 会因缺源文件报错
+;   3. 全部源路径指向 build\bin\，需先在本机完成 C++ 编译
+;   4. AppVersion "2.2" 与仓库标签 v0.2.x 口径不一致
+;   5. 图标期望在 build\bin\，实际位于仓库根目录
+;   6. CI 从不调用 ISCC，安装包不是 Release 附件
+; 说明见 DEV_ENV.md 的「已弃用」章节。
+; ─────────────────────────────────────────────────────────────
 ; OSGB to 3D Tiles Tool  -  Inno Setup Script
 ; ─────────────────────────────────────────────────────────────
 #define AppName    "OSGB 2 3DTiles"

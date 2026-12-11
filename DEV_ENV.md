@@ -4,7 +4,7 @@
 
 | 项目 | 路径 |
 |------|------|
-| 项目根目录 | `C:\Users\hubiao\Desktop\AIStudio\AntiGravity\OSGB-3DTiles` |
+| 项目根目录 | `C:\Users\WORK\Documents\GitHub\osgb2tiles` |
 | **编译输出 exe** | `build\bin\osgb2tiles.exe` |
 | **自包含运行目录** | `build\bin\` （**完全自包含，无需系统环境变量**）|
 | ↳ 所有 Release DLL | `build\bin\*.dll`（90 个，含 OSG/GDAL/WebP 等）|
@@ -48,7 +48,7 @@ Get-ChildItem "build\vcpkg_installed\x64-windows\bin" -Filter "*.dll" |
 ## 启动 GUI
 
 ```powershell
-cd C:\Users\hubiao\Desktop\AIStudio\AntiGravity\OSGB-3DTiles
+cd C:\Users\WORK\Documents\GitHub\osgb2tiles
 python osgb2tiles_gui.py
 ```
 
@@ -84,10 +84,19 @@ src/
 
 ---
 
-## GUI 打包为单文件 EXE（PyInstaller）
+## GUI 打包为单文件 EXE（PyInstaller）【已弃用】
+
+> **已弃用，不要按此操作。** `osgb2tiles_gui.spec` 从未提交入库（仓库与全历史均查无此文件），
+> 因此 `pyinstaller --clean osgb2tiles_gui.spec` 无法执行，`osgb2tiles_gui.exe` 也从未存在。
+>
+> **替代方案**：CI 已在便携包内内置 Python 3.12.10（含 tkinter / pyproj），
+> 解压后双击 `启动PythonGUI.cmd` 即运行完整 GUI，无需打包单文件 exe。
+> 见 `docs/使用说明.md`、`docs/BUILD_WINDOWS.md`。
+
+<details>
+<summary>历史做法（仅存档，已失效）</summary>
 
 ```powershell
-cd C:\Users\hubiao\Desktop\AIStudio\AntiGravity\OSGB-3DTiles
 pyinstaller --clean osgb2tiles_gui.spec
 # 输出：dist\osgb2tiles_gui.exe（约 17 MB，含 Python 运行时 + pyproj）
 # 打包完成后同步到 build\bin\：
@@ -95,37 +104,54 @@ Copy-Item "dist\osgb2tiles_gui.exe" "build\bin\osgb2tiles_gui.exe" -Force
 Copy-Item "osgb2tiles_gui.ico"     "build\bin\osgb2tiles_gui.ico"  -Force
 ```
 
-**说明**：
-- `osgb2tiles_gui.spec` 已配置 pyproj + PROJ 数据库（七参数坐标转换必需）
-- `console=False`：不显示控制台黑窗
-- 排除了 matplotlib/numpy/torch 等无关大库，保持体积最小
+原说明（依赖已丢失的 `.spec`）：配置 pyproj + PROJ 数据库（七参数坐标转换必需）、
+`console=False` 不显示控制台黑窗、排除 matplotlib/numpy/torch 等无关大库以保持体积最小。
+
+</details>
 
 ---
 
-## 打包 Windows 安装包（Inno Setup）
+## 打包 Windows 安装包（Inno Setup）【已弃用】
 
-**ISCC.exe 路径**（用户级安装，不在 PATH，需写全路径）：
+> **已弃用，不要按此操作。** 安装包不在自动发布链路内，CI 从不调用 ISCC。
+> `osgb2tiles_setup.iss` 仅作历史遗留保留在仓库根，文件头已列明全部阻塞点：
+> 缺 `osgb2tiles_gui.spec`（无法生成 GUI exe）、缺 `vcredist_x64.exe`、
+> 源路径依赖本机 `build\bin\`、版本号 `2.2` 与标签 `v0.2.x` 不一致、图标位置不符。
+>
+> **替代方案**：直接分发 CI 便携包 `osgb2tiles-win64.zip`（固定下载地址见 README）。
+> 若将来确实需要安装器，应改为打包便携包内容（含 `python\`）、
+> GUI 入口指向 `启动PythonGUI.cmd`，而不是恢复 PyInstaller 单文件 exe 路线。
 
-```
-C:\Users\hubiao\AppData\Local\Programs\Inno Setup 6\ISCC.exe
-```
+<details>
+<summary>历史做法（仅存档，已失效）</summary>
 
-**编译命令**（在项目根目录执行）：
+ISCC.exe 为用户级安装、不在 PATH，需写全路径（旧开发机路径已失效，按本机实际安装位置替换）：
 
 ```powershell
-& "C:\Users\hubiao\AppData\Local\Programs\Inno Setup 6\ISCC.exe" "osgb2tiles_setup.iss"
-# 输出：dist\OSGB2Tiles_v2.2_Setup.exe（约 70 MB）
+& "<本机 Inno Setup 6>\ISCC.exe" "osgb2tiles_setup.iss"
+# 曾输出：dist\OSGB2Tiles_v2.2_Setup.exe（约 70 MB）
 ```
 
-**ISS 脚本**：`osgb2tiles_setup.iss`，打包来源：`build\bin\`（含 GUI/CLI exe、所有 DLL、vcredist）
+打包来源 `build\bin\`（含 GUI/CLI exe、所有 DLL、vcredist）。
+
+</details>
 
 ---
 
 ## 完整发布流程（修改代码后）
 
-| 步骤 | 命令 | 说明 |
+发布由 GitHub Actions 完成，不再手工打包安装器：
+
+| 步骤 | 操作 | 说明 |
 |------|------|------|
-| 1 编译 C++ | `cmd /c "build_main.bat"` | 更新 `build\bin\osgb2tiles.exe` |
-| 2 打包 GUI | `pyinstaller --clean osgb2tiles_gui.spec` | 生成 `dist\osgb2tiles_gui.exe` |
-| 3 同步 GUI | `Copy-Item dist\osgb2tiles_gui.exe build\bin\ -Force` | 同步到 build\bin |
-| 4 打包安装包 | `& "...\ISCC.exe" osgb2tiles_setup.iss` | 生成 `dist\OSGB2Tiles_v2.2_Setup.exe` |
+| 1 推送 main | `git push origin main` | 触发 CI 编译 + 打包 + 更新滚动 `latest` Release |
+| 2 打版本标签（可选） | 双击仓库根 `发布新版本.bat`，输入 tag / Token / 可选代理 | 创建并推送附注 tag；标签构建的 Release 标题带版本号 |
+| 3 取产物 | `releases/latest/download/osgb2tiles-win64.zip` | 固定下载地址不变，附 `.sha256` 校验 |
+
+- 手动重跑：Actions 页面 `workflow_dispatch`，或 `gh workflow run "Windows Build & Release"`。
+- 并发行为：main 推送互相取消；标签与手动构建各自独立分组、排队跑完；Release 更新由 `release` job 全局串行。详见 `docs/CI.md`。
+- 本机编译注意：`build_main.bat` / `build_gdal_tools.bat` / `run_convert.bat` 仍硬编码旧开发机路径（`C:\Users\hubiao\...`）与 VS2019 NMake 环境，在本机不可直接运行；CI 用 Ninja + `windows-2022`，本机复现编译见 `docs/BUILD_WINDOWS.md`。分发一律以 CI 产物为准。
+
+> 旧四步手工流程（编译 C++ → PyInstaller 打包 GUI → 同步到 `build\bin` → ISCC 打安装包）已弃用，见上两节。
+
+> AI生成
