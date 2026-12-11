@@ -67,6 +67,7 @@
 | 打包 | `Compress-Archive` 报路径过长 | 已用 `dist\osgb2tiles-win64` 短路径，若改目录名请保持短 |
 | Python | 安装器退出码非 0 / pip 失败 | 检查 python.org 下载与网络；重跑。便携 Python 目标目录为工作区 `python\`，不应提交进 Git |
 | 发布 | `gh release ...` 403 / 下载 artifact 失败 | 确认 `release` job 有 `permissions: contents: write` 与 `actions: read` |
+| 发布 | `gh` 报 `not a git repository` | `release` job 无 checkout，须设置 `GH_REPO: ${{ github.repository }}` |
 
 ## 运行环境
 
