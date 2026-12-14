@@ -48,6 +48,7 @@
 |------|------|
 | **多线程并行转换** | 默认使用所有 CPU 核，每个 Tile 块独立线程处理 |
 | **自动坐标识别** | 支持 metadata.xml（ContextCapture/Smart3D）、production_meta.xml（大疆智图）、doc.xml（Metashape） |
+| **目录布局自适应** | ContextCapture 一层/两层（`Tile_xxx/Tile_xxx.osgb`）与大疆智图（`Block.osgb` 为唯一根）均可直接指原目录 |
 | **通用投影支持** | 通过 GDAL/PROJ 自动将任意坐标系（CGCS2000、UTM、地方坐标系）转换为 WGS84 |
 | **多纹理格式** | JPEG / PNG / WebP / **KTX2（Basis Universal ETC1S/UASTC）** |
 | **网格简化** | 基于 meshoptimizer，可控简化比例 |

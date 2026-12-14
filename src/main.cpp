@@ -426,11 +426,13 @@ static json buildTilesetNode(const OsgbNode &node, const ConvertConfig &cfg,
 struct BlockResult {
   std::string blockName;
   std::string blockTilesetRelPath; // 相对全局输出目录的路径
+  std::string rootTilePath;        // Block 根瓦片文件的绝对路径（供根节点合并用）
   osg::BoundingBox bbox;
   bool ok = false;
 };
 
 static BlockResult processBlock(const std::string &rootOsgbPath,
+                                const std::string &blockDirName,
                                 const std::string &globalOutputDir,
                                 const ConvertConfig &cfg, ThreadPool &pool,
                                 std::atomic<int> &totalConverted,
@@ -438,12 +440,11 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
   BlockResult result;
   result.blockName = fs::path(rootOsgbPath).stem().string();
 
-  // Output sub-dir: globalOutputDir/Data/Tile_xxx/
+  // Output sub-dir: globalOutputDir/Data/<blockDirName>/
+  // blockDirName 由调用方保证全局唯一（见 main 中的去重逻辑）。
+  // 历史实现直接取父目录名，当同一目录下存在多个根瓦片时（例如大疆智图
+  // 布局被误判为多根）会全部撞进同一个输出目录，tileset.json 互相覆盖。
   std::string blockName = result.blockName;
-  // If root .osgb is named "Tile_+007_+009.osgb", the containing folder is
-  // Tile_+007_+009 We use the parent directory name as block name
-  std::string blockDirName =
-      fs::path(rootOsgbPath).parent_path().filename().string();
   std::string blockOutDir = globalOutputDir + "/Data/" + blockDirName;
   fs::create_directories(blockOutDir);
 
@@ -468,6 +469,11 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
   //   pool)
   size_t numWorkers = std::max<size_t>(1, pool.size());
   std::string ext = (cfg.tileFormat == "b3dm") ? ".b3dm" : ".glb";
+
+  // 根瓦片文件名取自根 .osgb 的文件名（stem），不一定等于 blockDirName
+  // （大疆智图：目录名是任务号，根文件叫 Block.osgb）。根节点合并必须用
+  // 这个真实路径，不能再按目录名拼文件名。
+  result.rootTilePath = blockOutDir + "/" + result.blockName + ext;
 
   struct NodeItem {
     osg::ref_ptr<osg::Node> osgNode;
@@ -1057,13 +1063,41 @@ int main(int argc, char *argv[]) {
   StageTimings stageTimings;
 
   std::vector<BlockResult> blockResults;
-  int blockIdx = 0;
+
+  // ── 为每个根瓦片分配唯一的输出目录名 ──────────────────────────
+  // 以根 .osgb 的文件名（stem）为基名：ContextCapture 布局下它与父目录名
+  // 一致（行为不变）；大疆智图布局下根文件叫 Block.osgb，用 stem 才能与
+  // 根瓦片文件名对应。若多个根重名（例如多个子目录各自带 Block.osgb），
+  // 依次回退到「父目录名_基名」与递增序号，保证输出目录不撞名。
+  std::vector<std::string> blockDirNames;
+  blockDirNames.reserve(rootNodes.size());
+  std::set<std::string> usedDirNames;
   for (const auto &rn : rootNodes) {
+    const std::string base = fs::path(rn.osgbPath).stem().string();
+    std::string name = base;
+    if (usedDirNames.count(name) != 0) {
+      const std::string parent =
+          fs::path(rn.osgbPath).parent_path().filename().string();
+      name = parent + "_" + base;
+      int suffix = 2;
+      while (usedDirNames.count(name) != 0) {
+        name = parent + "_" + base + "_" + std::to_string(suffix++);
+      }
+      LOG_WARN("Block output dir name collision on \"" + base +
+               "\", using \"" + name + "\" instead.");
+    }
+    usedDirNames.insert(name);
+    blockDirNames.push_back(name);
+  }
+
+  int blockIdx = 0;
+  for (size_t ri = 0; ri < rootNodes.size(); ++ri) {
+    const auto &rn = rootNodes[ri];
     ++blockIdx;
     LOG_INFO("[Block " + std::to_string(blockIdx) + "/" +
              std::to_string(rootNodes.size()) + "] Processing: " + rn.nodeId);
-    auto br = processBlock(rn.osgbPath, cfg.outputPath, cfg, pool,
-                           totalConverted, logMtx, stageTimings);
+    auto br = processBlock(rn.osgbPath, blockDirNames[ri], cfg.outputPath, cfg,
+                           pool, totalConverted, logMtx, stageTimings);
     blockResults.push_back(std::move(br));
   }
 
@@ -1191,7 +1225,6 @@ int main(int argc, char *argv[]) {
   if (cfg.mergeRoot && okBlocks.size() > 1) {
     LOG_INFO("=== 执行真正的根节点合并 ===");
     std::vector<MergeBlockInfo> mergeInfos;
-    std::string ext = (cfg.tileFormat == "b3dm") ? ".b3dm" : ".glb";
     for (const auto &br : blockResults) {
       if (!br.ok)
         continue;
@@ -1202,11 +1235,8 @@ int main(int argc, char *argv[]) {
       // 计算 Block 根节点的 geometricError
       double d = bboxDiag(br.bbox);
       mi.geometricError = (d > 0.0) ? d * cfg.geometricErrorScale * 2.0 : 6.0;
-      // 找到 Block 根瓦片文件路径
-      std::string blockDirName =
-          fs::path(br.blockTilesetRelPath).parent_path().filename().string();
-      mi.rootTilePath =
-          cfg.outputPath + "/Data/" + blockDirName + "/" + blockDirName + ext;
+      // Block 根瓦片文件的真实路径（由 processBlock 记录，避免按目录名猜文件名）
+      mi.rootTilePath = br.rootTilePath;
       mergeInfos.push_back(std::move(mi));
     }
     auto mergeStart = std::chrono::steady_clock::now();

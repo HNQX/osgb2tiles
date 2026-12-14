@@ -107,12 +107,32 @@ std::vector<TileNode> OsgbReader::scan(const std::string &rootDir) {
   // 支持格式：
   //   rootDir/Tile_xxx/Tile_xxx.osgb          （一层）
   //   rootDir/Data/Tile_xxx/Tile_xxx.osgb     （ContextCapture 两层）
+  //   rootDir/Block.osgb                      （大疆智图 DJI Terra）
   std::function<void(const std::string &, int)> scanDir;
   scanDir = [&](const std::string &dir, int depth) {
     if (depth > 3)
       return; // 最多扫描 3 层
 
     try {
+      // ── 大疆智图（DJI Terra）布局 ──────────────────────────────────
+      // 该布局以 Block.osgb 为整棵 PagedLOD 树的唯一根，同目录下散放的
+      // 其余 .osgb（如 <taskid>4.osgb、<taskid>40.osgb …）以及各子目录
+      // 都是它的子孙节点，由 PagedLOD 引用关系遍历得到。
+      // 若把这些子孙当成独立根块，会导致：
+      //   1) 同一份几何被重复转换多次；
+      //   2) 它们的父目录名相同 → 输出目录撞名，tileset.json 互相覆盖。
+      // 因此这里识别到 Block.osgb 即作为该目录的唯一根，跳过其余条目。
+      const std::string djiRoot = dir + "/Block.osgb";
+      if (fs::exists(djiRoot)) {
+        TileNode root;
+        root.nodeId = "Block";
+        root.osgbPath = djiRoot;
+        root.level = 0;
+        roots.push_back(std::move(root));
+        LOG_DEBUG("Found DJI Terra block root: " + djiRoot);
+        return;
+      }
+
       for (const auto &entry : fs::directory_iterator(dir)) {
         if (!entry.is_directory()) {
           // 直接放在当前目录的 .osgb 文件

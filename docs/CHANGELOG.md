@@ -1,5 +1,25 @@
 # 变更记录
 
+### 修复：大疆智图（DJI Terra）目录布局被误判为多个根块
+
+- 大疆智图输出以 `Block.osgb` 为整棵 PagedLOD 树的唯一根，同目录散放的
+  `<taskid>4.osgb`、`<taskid>40.osgb` … 与各子目录都是它的子孙节点。
+  旧扫描逻辑把「输入目录下散放的每个 .osgb」都当成独立根块，实测一份
+  1170 个 .osgb 的数据被识别成 **94 个根块**，同一份几何被重复转换。
+- 更严重的后果：输出子目录名取「根文件的父目录名」，那 85 个散放文件的
+  父目录相同，于是全部写进同一个 `Data/<taskid>/`，`tileset.json` 被反复
+  覆盖（实测从 532 B 被覆写成 383 KB），产物残缺、全局 tileset 指向错误。
+- 现在 `OsgbReader::scan` 识别到目录内存在 `Block.osgb` 即以它为该目录唯一根，
+  其余条目交给 PagedLOD 遍历。**输入目录直接指大疆原始目录即可**，无需改名
+  或建目录联接。ContextCapture 一层/两层布局行为不变（回归 6/6 通过）。
+- 输出目录名改为以根文件 stem 为基名并保证全局唯一（重名时回退
+  「父目录名_基名」与递增序号），彻底消除撞名；ContextCapture 下 stem 与
+  父目录名本就一致，行为不变。
+- 连带修复：根节点合并原先按「目录名」拼根瓦片文件名
+  （`Data/<dir>/<dir>.glb`），而实际文件名取自根文件 stem（大疆为
+  `Block.glb`），多块大疆数据会找不到文件。改由 `processBlock` 记录
+  `BlockResult::rootTilePath` 真实路径，合并直接取用。
+
 ### 3D Tiles 版本声明随输出格式切换
 
 - `--format glb`（tileset.json 直挂 .glb，属 3D Tiles 1.1 用法）现在声明
