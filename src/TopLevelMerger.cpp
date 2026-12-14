@@ -994,8 +994,25 @@ bool TopLevelMerger::writeMergedTile(const MergedMesh &mesh,
 
   model.buffers.push_back(std::move(buf));
 
+  // 判断输出格式（提前到节点构造之前，轴向处理需要用到）
+  std::string ext = fs::path(outPath).extension().string();
+  bool isB3dm = (ext == ".b3dm");
+
   tinygltf::Node node;
   node.mesh = 0;
+  // 轴向：与 GlbWriter 保持一致。提取出的顶点是原始本地 ENU（Z-up），
+  // extractFromTile 不应用源节点变换，故这里不会双重旋转。
+  //   * b3dm（1.0）：内嵌 glTF 规范即 Z-up，不加旋转。
+  //   * 独立 .glb（1.1）：glTF 2.0 为 Y-up，先绕 X 轴 -90° 转成 Y-up，
+  //     与 Cesium 施加的 Y-up→Z-up 抵消，避免躺倒 90°。
+  if (!isB3dm) {
+    node.matrix = {
+        1.0, 0.0,  0.0, 0.0,
+        0.0, 0.0, -1.0, 0.0,
+        0.0, 1.0,  0.0, 0.0,
+        0.0, 0.0,  0.0, 1.0
+    };
+  }
   model.nodes.push_back(std::move(node));
   scene.nodes.push_back(0);
   model.scenes.push_back(std::move(scene));
@@ -1003,10 +1020,6 @@ bool TopLevelMerger::writeMergedTile(const MergedMesh &mesh,
 
   model.asset.version = "2.0";
   model.asset.generator = "osgb2tiles TopMerger";
-
-  // 判断输出格式
-  std::string ext = fs::path(outPath).extension().string();
-  bool isB3dm = (ext == ".b3dm");
 
   fs::create_directories(fs::path(outPath).parent_path());
 

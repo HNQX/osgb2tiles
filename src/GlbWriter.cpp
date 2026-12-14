@@ -364,13 +364,33 @@ bool GlbWriter::writeGlb(const TileNode& node,
     // ── Node + Scene ─────────────────────────────────────────────
     tinygltf::Node gltfNode;
     gltfNode.mesh = 0;
+
+    // ── 轴向：仅独立 GLB（3D Tiles 1.1）需要 Z-up → Y-up ──────────────
+    // 顶点保持本地 ENU（Z-up，米）。两种载体的轴向口径不同：
+    //   * b3dm（3D Tiles 1.0）：内嵌 glTF 按规范就是 Z-up，Cesium 解包时
+    //     自行处理，**不能**加旋转，否则会倒置。
+    //   * 独立 .glb（3D Tiles 1.1）：glTF 2.0 自身规定 Y-up，Cesium 会对
+    //     内容施加 Y-up→Z-up 变换。若直接把 Z-up 顶点交出去，会被多转
+    //     90° 而躺倒。故这里先绕 X 轴 -90° 把内容转成 Y-up，两次变换抵消。
+    // glbData 非空 = writeB3dm 走内存序列化；为空 = 独立 .glb 文件。
+    if (glbData == nullptr) {
+        // 绕 X 轴 -90°（列主序）：(x, y, z) → (x, z, -y)
+        // 高度向量 (0,0,1) → (0,1,0)，即 Z-up 变 Y-up。
+        gltfNode.matrix = {
+            1.0, 0.0,  0.0, 0.0,
+            0.0, 0.0, -1.0, 0.0,
+            0.0, 1.0,  0.0, 0.0,
+            0.0, 0.0,  0.0, 1.0
+        };
+    }
+
     model.nodes.push_back(std::move(gltfNode));
     scene.nodes.push_back(0);
     model.scenes.push_back(std::move(scene));
     model.defaultScene = 0;
 
     model.asset.version   = "2.0";
-    model.asset.generator = "osgb2tiles 1.0";
+    model.asset.generator = "osgb2tiles 2.2";
 
     // ── 序列化 GLB：B3DM 走内存，独立 GLB 保留原有文件路径处理 ────────
     tinygltf::TinyGLTF gltf;

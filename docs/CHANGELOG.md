@@ -1,5 +1,24 @@
 # 变更记录
 
+### 修复：`--format glb` 在 Cesium 中躺倒 90°（轴向口径）
+
+- 顶点保持本地 ENU（Z-up，米），而 glTF 2.0 规定 Y-up；3D Tiles 1.1 直挂
+  .glb 时 Cesium 会对内容施加 Y-up→Z-up 变换，导致 Z-up 内容被多转 90°。
+  实测旧产物：glb 节点 `matrix` 为空，POSITION 包围盒最小延展轴为 Z。
+- 现在独立 .glb 的根节点写入绕 X 轴 -90° 旋转矩阵（列主序
+  `1,0,0,0, 0,0,-1,0, 0,1,0,0, 0,0,0,1`），先把内容转成 Y-up，与 Cesium
+  的变换抵消，净结果仍与 tileset.json 的 Z-up 包围盒一致。
+- **b3dm 不受影响**：3D Tiles 1.0 规定内嵌 glTF 就是 Z-up，加旋转反而会
+  倒置。`GlbWriter::writeGlb` 以 `glbData == nullptr` 区分独立 glb 与
+  b3dm 内存序列化，仅前者加旋转。
+- `TopLevelMerger::writeMergedTile` 有独立的 glTF 写出路径，同步按输出
+  扩展名处理；`extractFromTile` 直接读 POSITION 原始数据、不应用源节点
+  变换，故不会双重旋转。
+- 顺带修正 glb 内 `asset.generator` 由 `"osgb2tiles 1.0"` 改为 `"2.2"`
+  （上次版本号统一遗漏此处）。
+- 验证：旋转矩阵数值校验通过（Z-up→Y-up、Cesium 转回 Z-up、东/北方向
+  不变、行列式 +1、正交）；b3dm 路径未加旋转。姿态仍需 Cesium 真机确认。
+
 ### 修复：大疆智图（DJI Terra）目录布局被误判为多个根块
 
 - 大疆智图输出以 `Block.osgb` 为整棵 PagedLOD 树的唯一根，同目录散放的
@@ -27,9 +46,9 @@
 - 不再输出 `asset.gltfUpAxis`：该字段是 1.0 容器时代（内嵌 glTF 规定 Z-up）的
   过渡字段，glTF 2.0 自身即 Y-up。块级 / 全局 / top 三层 tileset.json 同步
   （`main.cpp`、`TopLevelMerger.cpp`；`TilesetBuilder.cpp` 为未接线的旧代码，一并对齐）。
-- 待实测：glb 内容顶点为本地 ENU（Z-up）且 glb 节点无旋转矩阵，`--format glb`
-  在 Cesium 中的姿态需真机验证；若躺倒，在 `GlbWriter` 节点加 X 轴 -90° 旋转
-  （仅影响 glb；b3dm 按规范就是 Z-up，不受影响）。
+- 轴向后续：glb 内容顶点为本地 ENU（Z-up）且 glb 节点原无旋转矩阵，
+  `--format glb` 在 Cesium 中会躺倒 90°，已在上一条「轴向口径」修复中
+  为独立 glb 节点加入 X 轴 -90° 旋转（b3dm 按规范就是 Z-up，不受影响）。
 
 ### 默认参数调整（默认值即“最合适”组合）
 
