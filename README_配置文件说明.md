@@ -79,7 +79,7 @@ GUI 保存的配置文件 `osgb2tiles_config.json` 可直接通过 `--config` �
 
 | 字段 | 类型 | 可选值 | 默认 | 说明 |
 |------|------|--------|------|------|
-| `tileFormat` | 字符串 | `"b3dm"` \| `"glb"` | `"b3dm"` | b3dm 为 Cesium 3D Tiles 标准格式；glb 为独立 GLTF 文件 |
+| `tileFormat` | 字符串 | `"b3dm"` \| `"glb"` | `"b3dm"` | b3dm 为 3D Tiles 1.0 标准格式；glb 为 3D Tiles 1.1（tileset.json 直挂 .glb） |
 | `threads` | 整数 | 1~64 | `4` | 并行线程数，0 = 自动使用所有核心 |
 
 ### 网格简化
@@ -187,3 +187,5 @@ $$X_{WGS84} = (1 + m) \cdot R \cdot X_{local} + T$$
 | 需要最大兼容性 | `jpg` | 所有浏览器/引擎均支持 |
 | 含透明度的纹理 | `png` 或 `webp` | 支持 alpha 通道 |
 | 高质量无损 | `webp --webp-lossless` | 比 PNG 体积小约 20-30% |
+
+> AI生成

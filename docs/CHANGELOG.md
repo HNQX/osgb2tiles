@@ -1,5 +1,16 @@
 # 变更记录
 
+### 3D Tiles 版本声明随输出格式切换
+
+- `--format glb`（tileset.json 直挂 .glb，属 3D Tiles 1.1 用法）现在声明
+  `asset.version = "1.1"`；`--format b3dm` 保持 `"1.0"` 不变，兼容性优先。
+- 不再输出 `asset.gltfUpAxis`：该字段是 1.0 容器时代（内嵌 glTF 规定 Z-up）的
+  过渡字段，glTF 2.0 自身即 Y-up。块级 / 全局 / top 三层 tileset.json 同步
+  （`main.cpp`、`TopLevelMerger.cpp`；`TilesetBuilder.cpp` 为未接线的旧代码，一并对齐）。
+- 待实测：glb 内容顶点为本地 ENU（Z-up）且 glb 节点无旋转矩阵，`--format glb`
+  在 Cesium 中的姿态需真机验证；若躺倒，在 `GlbWriter` 节点加 X 轴 -90° 旋转
+  （仅影响 glb；b3dm 按规范就是 Z-up，不受影响）。
+
 ### 默认参数调整（默认值即“最合适”组合）
 
 | 参数 | 旧默认 | 新默认 | 理由 |
@@ -95,3 +106,5 @@
 ## 上游 v2.1
 
 见上游仓库：<https://github.com/VillageMoonlight/OSGB-3DTiles>
+
+> AI生成

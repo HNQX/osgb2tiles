@@ -28,9 +28,8 @@ bool TilesetBuilder::build(const std::vector<TileNode>& rootNodes,
 
     // ── 资产元数据 ────────────────────────────────────────────────
     tileset["asset"] = {
-        {"version", "1.0"},
-        {"tilesetVersion", "1.0"},
-        {"gltfUpAxis", "Y"}
+        {"version", (cfg_.tileFormat == "b3dm") ? "1.0" : "1.1"},
+        {"tilesetVersion", "1.0"}
     };
 
     // ── 几何误差（根节点） ─────────────────────────────────────────

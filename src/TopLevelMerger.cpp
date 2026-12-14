@@ -1131,7 +1131,8 @@ json TopLevelMerger::buildTopTilesetNode(
 }
 
 bool TopLevelMerger::updateRootTileset(const std::string &outputDir,
-                                       const osg::BoundingBox &globalBbox) {
+                                       const osg::BoundingBox &globalBbox,
+                                       const ConvertConfig &cfg) {
   std::string tilesetPath = outputDir + "/tileset.json";
 
   // 备份原始 tileset.json
@@ -1160,8 +1161,14 @@ bool TopLevelMerger::updateRootTileset(const std::string &outputDir,
 
   // 构建新的根 tileset.json
   json newTs;
-  newTs["asset"] = existingTs.value(
-      "asset", json({{"version", "1.0"}, {"gltfUpAxis", "Y"}}));
+  {
+    // 版本随 tileFormat（glb 属 3D Tiles 1.1）；清除旧产物可能遗留的过渡字段
+    json asset = existingTs.value(
+        "asset", json({{"version", (cfg.tileFormat == "b3dm") ? "1.0" : "1.1"}}));
+    if (asset.is_object())
+      asset.erase("gltfUpAxis");
+    newTs["asset"] = std::move(asset);
+  }
   newTs["geometricError"] = existingTs.value("geometricError", 2000);
 
   json root;
@@ -1350,7 +1357,8 @@ bool TopLevelMerger::merge(const std::vector<MergeBlockInfo> &blocks,
   // 4. 生成 top/tileset.json
   json topTs;
   topTs["asset"] = {
-      {"version", "1.0"}, {"gltfUpAxis", "Y"}, {"generator", "osgb2tiles"}};
+      {"version", (cfg.tileFormat == "b3dm") ? "1.0" : "1.1"},
+      {"generator", "osgb2tiles"}};
   topTs["geometricError"] = tree.geometricError * 2.0;
 
   json topRoot;
@@ -1392,7 +1400,7 @@ bool TopLevelMerger::merge(const std::vector<MergeBlockInfo> &blocks,
     }
   }
 
-  if (!updateRootTileset(outputDir, globalBbox)) {
+  if (!updateRootTileset(outputDir, globalBbox, cfg)) {
     LOG_WARN(
         "Failed to update root tileset.json, top/ merge data still usable");
   }

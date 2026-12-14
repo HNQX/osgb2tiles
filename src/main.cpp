@@ -612,8 +612,10 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
 
   // 4. 写 Block 的 tileset.json
   json blockTileset;
-  blockTileset["asset"]["version"] = "1.0";
-  blockTileset["asset"]["gltfUpAxis"] = "Z";
+  // b3dm 按 3D Tiles 1.0 声明；glb 直挂 tileset 属 3D Tiles 1.1 用法，按格式声明。
+  // gltfUpAxis 是 1.0 容器时代的过渡字段（glTF 2.0 自身 Y-up），不再输出。
+  // 待实测：glb 内容为本地 ENU(Z-up) 顶点，Cesium 姿态待真机验证（b3dm 不受影响）。
+  blockTileset["asset"]["version"] = (cfg.tileFormat == "b3dm") ? "1.0" : "1.1";
 
   // 根节点 geometricError 固定为 1000.0（与参考输出一致）
   // 块根节点 geometricError：基于包围盒对角线（P2）
@@ -862,7 +864,7 @@ int main(int argc, char *argv[]) {
       cxxopts::value<int>()->default_value("-1"))(
       "merge-root", "真正的根节点合并（生成简化几何体，提升远景加载效率）",
       cxxopts::value<bool>()->default_value("false"))(
-      "format", "输出格式: b3dm / glb",
+      "format", "输出格式: b3dm(3D Tiles 1.0) / glb(3D Tiles 1.1)",
       cxxopts::value<std::string>()->default_value("b3dm"))(
       "threads", "并行线程数（0=自动，默认 8）",
       cxxopts::value<int>()->default_value("8"))(
@@ -1067,8 +1069,7 @@ int main(int argc, char *argv[]) {
 
   // ── 生成全局 tileset.json ─────────────────────────────────────
   json globalTs;
-  globalTs["asset"]["version"] = "1.0";
-  globalTs["asset"]["gltfUpAxis"] = "Z";
+  globalTs["asset"]["version"] = (cfg.tileFormat == "b3dm") ? "1.0" : "1.1";
   // 全局 tileset geometricError 在计算 globalBbox 之后再覆写（P2）
 
   // ── 计算全局根节点的包围盒（从所有 Block 的 bbox 合并）────────────────

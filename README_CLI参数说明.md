@@ -29,7 +29,7 @@ osgb2tiles.exe -i <OSGB目录> -o <输出目录> [选项]
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
-| `--format` | 字符串 | `b3dm` | 输出格式：`b3dm`（Cesium 3D Tiles）或 `glb` |
+| `--format` | 字符串 | `b3dm` | 输出格式：`b3dm`（3D Tiles 1.0）或 `glb`（3D Tiles 1.1，tileset.json 直挂 .glb） |
 | `--threads` | 整数 | `8` | 并行转换线程数（0 = 自动使用所有核心） |
 
 ### 网格简化

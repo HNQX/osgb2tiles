@@ -55,7 +55,7 @@
 | **Bursa-Wolf 7参数** | 可选地方坐标系微调，精准对齐测量控制点 |
 | **LOD 树生成** | 自动生成多 LOD 级别 tileset.json（geometricError 逐级递减） |
 | **根节点合并** | 多 Block 粗模合并为单一顶层 LOD，支持 Draco/KTX2 源数据解码、纹理 Atlas 重构、原子写入 |
-| **输出格式** | B3DM（Cesium 标准）或 GLB（独立文件） |
+| **输出格式** | B3DM（3D Tiles 1.0，Cesium 标准）或 GLB（3D Tiles 1.1，tileset 直挂 .glb） |
 
 ### 🏔 OSGB 三维浏览器（`osgb_viewer.exe`）
 
@@ -212,7 +212,7 @@ osgb_viewer.exe D:\data\OSGB
 | `-i/--input` | *必填* | OSGB 输入目录 |
 | `-o/--output` | `./output` | 3D Tiles 输出目录 |
 | `--lon/--lat/--alt` | 自动读取 | WGS84 原点坐标 |
-| `--format` | `b3dm` | 输出格式：`b3dm` 或 `glb` |
+| `--format` | `b3dm` | 输出格式：`b3dm`（3D Tiles 1.0）或 `glb`（3D Tiles 1.1） |
 | `--threads` | `8` | 并行线程数（0=自动） |
 | `--tex-format` | `jpg` | 纹理格式：`jpg`/`webp`/`ktx2`/`png` |
 | `--ktx2-mode` | `uastc` | KTX2 压缩模式：`uastc`（快）或 `etc1s`（最小但慢） |

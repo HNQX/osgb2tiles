@@ -40,7 +40,7 @@
 | **Bursa-Wolf 7-parameter** | Optional local CRS fine-tuning for survey control-point alignment |
 | **LOD tree generation** | Automatically generates multi-LOD tileset.json with decreasing geometricError |
 | **Root node merging** | Merges multiple Block coarse models into a single top-level LOD with Draco/KTX2 source decoding, texture Atlas reconstruction, and atomic write |
-| **Output formats** | B3DM (Cesium standard) or GLB (standalone files) |
+| **Output formats** | B3DM (3D Tiles 1.0, Cesium standard) or GLB (3D Tiles 1.1, referenced directly by tileset) |
 
 ### 🏔 OSGB 3D Viewer (`osgb_viewer.exe`)
 
@@ -192,7 +192,7 @@ osgb_viewer.exe D:\data\OSGB
 | `-i/--input` | *required* | OSGB input directory |
 | `-o/--output` | `./output` | 3D Tiles output directory |
 | `--lon/--lat/--alt` | auto-detect | WGS84 origin coordinates |
-| `--format` | `b3dm` | Output format: `b3dm` or `glb` |
+| `--format` | `b3dm` | Output format: `b3dm` (3D Tiles 1.0) or `glb` (3D Tiles 1.1) |
 | `--threads` | `8` | Parallel thread count (0 = auto) |
 | `--tex-format` | `jpg` | Texture format: `jpg`/`webp`/`ktx2`/`png` |
 | `--ktx2-mode` | `uastc` | KTX2 mode: `uastc` (fast) or `etc1s` (smallest but slow) |

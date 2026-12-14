@@ -116,5 +116,6 @@ private:
 
   /// 更新根 tileset.json（备份原始为 _tileset.json）
   bool updateRootTileset(const std::string &outputDir,
-                         const osg::BoundingBox &globalBbox);
+                         const osg::BoundingBox &globalBbox,
+                         const ConvertConfig &cfg);
 };
