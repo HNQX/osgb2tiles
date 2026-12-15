@@ -127,7 +127,10 @@ private:
                                      const std::vector<MergeBlockInfo> &blocks);
 
   /// 更新根 tileset.json（备份原始为 _tileset.json）
+  /// topRootGeometricError：top/tileset.json 根的 GE，外层引用与之对齐，
+  /// 避免“外层 GE < 外部 tileset 根 GE”的链条断裂
   bool updateRootTileset(const std::string &outputDir,
                          const osg::BoundingBox &globalBbox,
+                         double topRootGeometricError,
                          const ConvertConfig &cfg);
 };

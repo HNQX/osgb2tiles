@@ -359,7 +359,8 @@ static double bboxDiag(const osg::BoundingBox &bb) {
 }
 
 static json buildTilesetNode(const OsgbNode &node, const ConvertConfig &cfg,
-                             int depth = 0) {
+                              int depth = 0,
+                              double parentGeoErr = HUGE_VAL) {
 
   json tile;
 
@@ -383,20 +384,25 @@ static json buildTilesetNode(const OsgbNode &node, const ConvertConfig &cfg,
                                      0,   500.0, 0,     0,     0, 200.0};
   }
 
-  // ── geometricError: 基于包围盒对角线 * scale （P2 修正） ─────────────────
-  // 叶子节点=0；其他节点根据包围盒大小动态计算，确保父节点误差始终大于子节点
+  // ── geometricError: 基于包围盒对角线 * scale （P2 修正 + P3 递减约束）───
+  // 叶子节点=0；其他节点根据包围盒大小动态计算，并强制逐级递减：
+  // OSGB 低层级 range/bbox 常连续相同（实测 110.4×3 且还有回升），
+  // 若不 clamp，这几级没有 LOD 梯度，Cesium 无法在中距离刹车，
+  // 会一次性穿透加载多层瓦片。限制为父级 ×0.7，保证严格递减。
   double geoErr = 0.0;
   if (!node.children.empty()) {
     double d = bboxDiag(node.bbox);
+    double est;
     if (d > 0.0) {
-      geoErr = d * cfg.geometricErrorScale;
+      est = d * cfg.geometricErrorScale;
     } else if (node.geometricError > 0.0) {
       // PagedLOD range 回退：直接用它（已为米单位）
-      geoErr = node.geometricError * cfg.geometricErrorScale;
+      est = node.geometricError * cfg.geometricErrorScale;
     } else {
       // 深度回退，和原来行为一致
-      geoErr = 16.0 / std::pow(2.0, depth);
+      est = 16.0 / std::pow(2.0, depth);
     }
+    geoErr = std::min(est, parentGeoErr * 0.7);
   }
   tile["geometricError"] = geoErr;
   tile["refine"] = cfg.refineMode;
@@ -409,7 +415,7 @@ static json buildTilesetNode(const OsgbNode &node, const ConvertConfig &cfg,
   if (!node.children.empty()) {
     json children = json::array();
     for (const auto &child : node.children) {
-      children.push_back(buildTilesetNode(child, cfg, depth + 1));
+      children.push_back(buildTilesetNode(child, cfg, depth + 1, geoErr));
     }
     tile["children"] = std::move(children);
   }

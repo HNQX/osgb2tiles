@@ -824,7 +824,7 @@ void TopLevelMerger::simplifyMesh(MergedMesh &mesh, float targetRatio) {
   std::vector<uint32_t> simplified(idxCount);
   size_t resultCount = meshopt_simplify(
       simplified.data(), mesh.indices.data(), idxCount, mesh.vertices.data(),
-      vtxCount, sizeof(float) * 3, targetIdxCount, 0.02f);
+      vtxCount, sizeof(float) * 3, targetIdxCount, 0.25f);
 
   simplified.resize(resultCount);
 
@@ -1187,6 +1187,7 @@ json TopLevelMerger::buildTopTilesetNode(
 
 bool TopLevelMerger::updateRootTileset(const std::string &outputDir,
                                        const osg::BoundingBox &globalBbox,
+                                       double topRootGeometricError,
                                        const ConvertConfig &cfg) {
   std::string tilesetPath = outputDir + "/tileset.json";
 
@@ -1224,7 +1225,7 @@ bool TopLevelMerger::updateRootTileset(const std::string &outputDir,
       asset.erase("gltfUpAxis");
     newTs["asset"] = std::move(asset);
   }
-  newTs["geometricError"] = existingTs.value("geometricError", 2000);
+  newTs["geometricError"] = topRootGeometricError;
 
   json root;
   // 保留原始 transform
@@ -1243,12 +1244,12 @@ bool TopLevelMerger::updateRootTileset(const std::string &outputDir,
     root["boundingVolume"]["box"] = {cx, cy, cz, hx, 0, 0, 0, hy, 0, 0, 0, hz};
   }
 
-  root["geometricError"] = existingTs.value("geometricError", 2000);
+  root["geometricError"] = topRootGeometricError;
   root["refine"] = "REPLACE";
 
   // 单子节点引用 top/tileset.json
   json topChild;
-  topChild["geometricError"] = existingTs.value("geometricError", 2000);
+  topChild["geometricError"] = topRootGeometricError;
   topChild["refine"] = "REPLACE";
   if (root.contains("boundingVolume"))
     topChild["boundingVolume"] = root["boundingVolume"];
@@ -1302,41 +1303,39 @@ bool TopLevelMerger::merge(const std::vector<MergeBlockInfo> &blocks,
   // 1. 构建合并树
   MergeTreeNode tree = buildMergeTree(blocks);
 
-  // 计算 geometricError 梯度
-  // 根据样例：最顶层 ~56，每层约 /2
+  // 计算块根 GE 上界（供叶节点兜底）
   double maxBlockError = 0;
   for (const auto &b : blocks)
     maxBlockError = std::max(maxBlockError, b.geometricError);
 
-  // 计算树深度
-  std::function<int(const MergeTreeNode &)> treeDepth;
-  treeDepth = [&](const MergeTreeNode &n) -> int {
-    if (n.isLeaf())
-      return 0;
-    int d = 0;
-    for (const auto &c : n.children)
-      d = std::max(d, treeDepth(c));
-    return d + 1;
-  };
-  int depth = treeDepth(tree);
-
-  // 设置 geometricError：从叶节点向上递增
-  double baseError = maxBlockError * 2.0;
-  std::function<void(MergeTreeNode &, int)> setErrors;
-  setErrors = [&](MergeTreeNode &n, int lvl) {
-    if (n.isLeaf()) {
-      n.geometricError = baseError;
-    } else {
-      for (auto &c : n.children)
-        setErrors(c, lvl + 1);
-      // 父节点 error = max(children error) * 2
-      double maxChildErr = 0;
-      for (const auto &c : n.children)
-        maxChildErr = std::max(maxChildErr, c.geometricError);
-      n.geometricError = maxChildErr * 2.0;
+  // 设置 geometricError：与节点包围盒尺度挂钩（P3 修复）
+  // 旧策略“每级 ×2”在狭长数据的深层退化二叉树下会指数膨胀
+  // （实测 69006，远超场景尺寸 3.9km），Cesium 从任意距离都向深层
+  // refine → 海量加载 + 三角形爆量。
+  // 新策略：GE(叶) = max(包围盒对角线, 最大块根 GE × 1.25)
+  //          GE(内部) = max(包围盒对角线, 子级最大 GE × 1.25)
+  std::function<double(MergeTreeNode &)> setErrors;
+  setErrors = [&](MergeTreeNode &n) -> double {
+    double diag = 0.0;
+    if (n.bbox.valid()) {
+      osg::Vec3f e = n.bbox._max - n.bbox._min;
+      diag = std::sqrt(double(e.x() * e.x()) + double(e.y() * e.y()) +
+                       double(e.z() * e.z()));
     }
+    if (n.isLeaf()) {
+      n.geometricError = std::max(diag, maxBlockError * 1.25);
+      return n.geometricError;
+    }
+    double maxChildErr = 0.0;
+    for (auto &c : n.children)
+      maxChildErr = std::max(maxChildErr, setErrors(c));
+    n.geometricError = std::max(diag, maxChildErr * 1.25);
+    return n.geometricError;
   };
-  setErrors(tree, 0);
+  setErrors(tree);
+
+  // 虚根与顶层 tileset GE：略大于内容根即可（旧 ×2 会与节点尺度失真）
+  const double treeRootGE = tree.geometricError * 1.05;
 
   // 2. 创建 top/ 目录
   std::string topDir = outputDir + "/top";
@@ -1414,10 +1413,10 @@ bool TopLevelMerger::merge(const std::vector<MergeBlockInfo> &blocks,
   topTs["asset"] = {
       {"version", (cfg.tileFormat == "b3dm") ? "1.0" : "1.1"},
       {"generator", "osgb2tiles"}};
-  topTs["geometricError"] = tree.geometricError * 2.0;
+  topTs["geometricError"] = treeRootGE;
 
   json topRoot;
-  topRoot["geometricError"] = tree.geometricError * 2.0;
+  topRoot["geometricError"] = treeRootGE;
   if (tree.bbox.valid()) {
     float cx = (tree.bbox._min.x() + tree.bbox._max.x()) * 0.5f;
     float cy = (tree.bbox._min.y() + tree.bbox._max.y()) * 0.5f;
@@ -1455,7 +1454,7 @@ bool TopLevelMerger::merge(const std::vector<MergeBlockInfo> &blocks,
     }
   }
 
-  if (!updateRootTileset(outputDir, globalBbox, cfg)) {
+  if (!updateRootTileset(outputDir, globalBbox, treeRootGE, cfg)) {
     LOG_WARN(
         "Failed to update root tileset.json, top/ merge data still usable");
   }
