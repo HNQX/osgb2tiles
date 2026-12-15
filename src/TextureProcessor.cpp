@@ -370,8 +370,11 @@ TextureProcessor::encodeKtx2Raw(int w, int h, const std::vector<uint8_t> &rgb) {
   // ktxTexture2_CompressBasisEx 时会创建独立的 basisu_encoder，彼此无共享
   // 可变状态，可以安全并发。
   // 唯一需要控制的是「外层线程数 × BasisU 内部线程数」的乘积：
-  //   ETC1S：内部固定 1 线程（并行度由外层瓦片线程提供），避免 N×N 抢占；
-  //   UASTC：逐块独立，内部可用少量线程。
+  //   ETC1S / UASTC：内部一律 1 线程（并行度由外层瓦片线程提供），避免
+  //   N×N 抢占。2026-12-15 实测：UASTC 用 2 内部线程时，basisu 内部
+  //   job 分发存在极小概率唤醒丢失（约 5 万次编码出现 1 次），
+  //   CompressBasisEx 永不返回，整条流水线永久挂死——内部线程数为 1
+  //   时不存在该路径。
   const bool isUastc = (cfg_.ktx2Mode == "uastc");
 
   // 旧实现：static std::mutex + 全局串行化 → --threads 完全无效。
@@ -437,7 +440,9 @@ TextureProcessor::encodeKtx2Raw(int w, int h, const std::vector<uint8_t> &rgb) {
   bp.qualityLevel = 128; // ETC1S 质量 1-255 (128=default)
   // 并行度全部由外层瓦片线程提供：单次编码只用 1 个线程，避免
   // “外层 N 线程 × 内部 N 线程” 造成的线程抢占与缓存抖动。
-  bp.threadCount = isUastc ? 2u : 1u;
+  // UASTC 也必须为 1：basisu 内部多线程在极小概率下丢唤醒，单次编码
+  // 会永久挂起（详见 CHANGELOG「UASTC 内部线程竞态死锁」）。
+  bp.threadCount = 1u;
   // 显式设置合法 swizzle（或留空用 "rgba" 默认）
   bp.inputSwizzle[0] = 'r';
   bp.inputSwizzle[1] = 'g';
