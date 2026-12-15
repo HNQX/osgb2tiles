@@ -28,9 +28,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <set>
 #include <map>
@@ -85,6 +87,7 @@ static ConvertConfig loadJsonConfig(const std::string &path) {
   get(cfg.simplifyError, "simplifyError");
   get(cfg.mergeLevel, "mergeLevel");
   get(cfg.mergeRoot, "mergeRoot");
+  get(cfg.maxSourceLodLevel, "maxSourceLodLevel");
   // ── 纹理 ───────────────────────────────────────
   get(cfg.compressTexture, "compressTexture");
   get(cfg.textureFormat, "textureFormat");
@@ -358,6 +361,28 @@ static double bboxDiag(const osg::BoundingBox &bb) {
                    double(e.z() * e.z()));
 }
 
+static int sourceLodLevel(const std::string &path) {
+  const std::string stem = fs::path(path).stem().string();
+  const size_t marker = stem.rfind("_L");
+  if (marker == std::string::npos)
+    return -1;
+
+  const size_t begin = marker + 2;
+  size_t end = begin;
+  int level = 0;
+  while (end < stem.size() &&
+         std::isdigit(static_cast<unsigned char>(stem[end]))) {
+    const int digit = stem[end] - '0';
+    if (level > (std::numeric_limits<int>::max() - digit) / 10)
+      return std::numeric_limits<int>::max();
+    level = level * 10 + digit;
+    ++end;
+  }
+  if (end == begin || (end < stem.size() && stem[end] != '_'))
+    return -1;
+  return level;
+}
+
 static json buildTilesetNode(const OsgbNode &node, const ConvertConfig &cfg,
                               int depth = 0,
                               double parentGeoErr = HUGE_VAL) {
@@ -482,6 +507,7 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
   //   numWorkers 由调用方传入：块级并行时 = pool.size()/并行块数，
   //   保证所有块的 Stage3 总数不超过池线程数。
   std::string ext = (cfg.tileFormat == "b3dm") ? ".b3dm" : ".glb";
+  int prunedSubtrees = 0;
 
   // 根瓦片文件名取自根 .osgb 的文件名（stem），不一定等于 blockDirName
   // （大疆智图：目录名是任务号，根文件叫 Block.osgb）。根节点合并必须用
@@ -555,8 +581,14 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
       }
 
       if (depth > 0) {
-        for (const auto &cp : childPaths)
+        for (const auto &cp : childPaths) {
+          const int childLod = sourceLodLevel(cp);
+          if (cfg.maxSourceLodLevel >= 0 && childLod > cfg.maxSourceLodLevel) {
+            ++prunedSubtrees;
+            continue;
+          }
           node.children.push_back(loadSubtree(cp, depth - 1));
+        }
       }
       subtreeCache.emplace(osgbPath, node);
       visiting.erase(osgbPath);
@@ -618,6 +650,12 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
   workQueue.setDone();
   for (auto &f : workerFuts)
     f.get();
+
+  if (cfg.maxSourceLodLevel >= 0) {
+    LOG_INFO("Block " + blockDirName + ": pruned " +
+             std::to_string(prunedSubtrees) + " subtree(s) above source LOD " +
+             std::to_string(cfg.maxSourceLodLevel));
+  }
 
   result.bbox = tree.bbox;
 
@@ -879,6 +917,8 @@ int main(int argc, char *argv[]) {
       cxxopts::value<int>()->default_value("14"))(
       "geo-error", "geometricError 系数[0.1~2.0]",
       cxxopts::value<double>()->default_value("0.5"))(
+      "max-lod-level", "最高源 LOD 层级（-1=保留全部；默认-1）",
+      cxxopts::value<int>())(
       "merge-level", "根节点合并层级: -1=自动, 0=不合并, N=强制N层",
       cxxopts::value<int>()->default_value("-1"))(
       "merge-root", "真正的根节点合并（生成简化几何体，提升远景加载效率）",
@@ -995,6 +1035,8 @@ int main(int argc, char *argv[]) {
     cfg.dracoQuantBits = result["draco-bits"].as<int>();
   if (result.count("geo-error"))
     cfg.geometricErrorScale = result["geo-error"].as<double>();
+  if (result.count("max-lod-level"))
+    cfg.maxSourceLodLevel = result["max-lod-level"].as<int>();
   if (result.count("merge-level"))
     cfg.mergeLevel = result["merge-level"].as<int>();
   if (result.count("merge-root"))
@@ -1003,6 +1045,11 @@ int main(int argc, char *argv[]) {
     cfg.tileFormat = result["format"].as<std::string>();
   if (result.count("verbose") || result.count("v"))
     cfg.verbose = true;
+
+  if (cfg.maxSourceLodLevel < -1 || cfg.maxSourceLodLevel > 30) {
+    LOG_ERROR("--max-lod-level must be between -1 and 30");
+    return 1;
+  }
 
   // ── 地理坐标原点 ─────────────────────────────────────────────
   double argLon = result["lon"].as<double>();

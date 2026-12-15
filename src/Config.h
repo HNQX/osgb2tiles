@@ -47,6 +47,8 @@ struct ConvertConfig {
   /// 真正的根节点合并（生成简化几何体）：默认关闭
   /// 启用后在转换完成后执行跨 Block 几何合并+简化，生成 top/ 目录
   bool mergeRoot = false;
+  /// 最深源 LOD 层级；-1 表示保留全部。超出层级的子树不转换、不写入 tileset。
+  int maxSourceLodLevel = -1;
   bool simplifyMesh = false;   ///< 启用网格简化
   float simplifyRatio = 0.5f;  ///< 简化目标比例 [0.1 ~ 1.0]，越小三角形越少
   float simplifyError = 0.01f; ///< 简化最大允许误差（归一化，0~1）

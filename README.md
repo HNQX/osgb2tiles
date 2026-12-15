@@ -255,6 +255,7 @@ cmd /c "call "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\
 ```
 
 > 首次配置会自动通过 vcpkg 下载并安装所有依赖（耗时 30–60 分钟，视网络情况）。
+> Release 构建会在工具链支持时启用 IPO/LTO（MSVC 使用 `/GL` + `/LTCG`）；若需缩短链接时间，可配置 `-DOSGB2TILES_ENABLE_IPO=OFF`。
 
 #### 2. 增量编译（修改源码后）
 
