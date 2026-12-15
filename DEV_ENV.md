@@ -144,12 +144,12 @@ ISCC.exe 为用户级安装、不在 PATH，需写全路径（旧开发机路径
 
 | 步骤 | 操作 | 说明 |
 |------|------|------|
-| 1 推送 main | `git push origin main` | 触发 CI 编译 + 打包 + 更新滚动 `latest` Release |
-| 2 打版本标签（可选） | 双击仓库根 `发布新版本.bat`，输入 tag / Token / 可选代理 | 创建并推送附注 tag；标签构建的 Release 标题带版本号 |
-| 3 取产物 | `releases/latest/download/osgb2tiles-win64.zip` | 固定下载地址不变，附 `.sha256` 校验 |
+| 1 推送 main | `git push origin main` | 触发 CI 编译 + 打包（产物在 Actions Artifacts，30 天保留） |
+| 2 打版本标签 | 双击仓库根 `发布新版本.bat`，输入 tag / Token / 可选代理 | 创建并推送附注 tag，触发同款构建 |
+| 3 建 Release | Releases → Draft a new release 选该 tag，从 Artifacts 上传 `osgb2tiles-win64.zip` + `.sha256`，勾选 Latest | 正式发布；`releases/latest` 固定下载地址指向最新正式版 |
 
 - 手动重跑：Actions 页面 `workflow_dispatch`，或 `gh workflow run "Windows Build & Release"`。
-- 并发行为：main 推送互相取消；标签与手动构建各自独立分组、排队跑完；Release 更新由 `release` job 全局串行。详见 `docs/CI.md`。
+- 并发行为：main 推送互相取消；标签与手动构建各自独立分组、排队跑完。详见 `docs/CI.md`。
 - 本机编译注意：`build_main.bat` / `build_gdal_tools.bat` / `run_convert.bat` 仍硬编码旧开发机路径（`C:\Users\hubiao\...`）与 VS2019 NMake 环境，在本机不可直接运行；CI 用 Ninja + `windows-2022`，本机复现编译见 `docs/BUILD_WINDOWS.md`。分发一律以 CI 产物为准。
 
 > 旧四步手工流程（编译 C++ → PyInstaller 打包 GUI → 同步到 `build\bin` → ISCC 打安装包）已弃用，见上两节。

@@ -12,7 +12,7 @@
 
 ## A. GitHub Actions（推荐）
 
-推送 `main`、打 `v*` 标签或手动触发即编译，产物是一个 `osgb2tiles-win64.zip`，并自动更新 `latest` Release。详见 [CI.md](CI.md)。
+推送 `main`、打 `v*` 标签或手动触发即编译，产物是一个 `osgb2tiles-win64.zip`（Actions Artifacts，30 天保留）；正式发布基于版本号 tag 手动创建 Release。详见 [CI.md](CI.md)。
 
 ---
 

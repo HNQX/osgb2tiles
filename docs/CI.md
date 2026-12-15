@@ -6,9 +6,9 @@
 
 | 事件 | 行为 |
 |---|---|
-| 推送到 `main` | 编译 → 内置便携 Python → 上传 artifact → **更新滚动 Release `latest`** |
-| 推送 `v*` 标签 | 编译 → 内置便携 Python → 上传 artifact → **更新滚动 Release `latest`**（标题带标签名） |
-| 手动 `workflow_dispatch` | 编译 → 内置便携 Python → 上传 artifact → **更新滚动 Release `latest`** |
+| 推送到 `main` | 编译 → 内置便携 Python → 上传 artifact（30 天） |
+| 推送 `v*` 标签 | 同上（触发同款构建） |
+| 手动 `workflow_dispatch` | 同上 |
 
 ## 干了些啥
 
@@ -27,9 +27,8 @@
 6. 用官方 Python 3.12.10 安装器在 runner 上铺出便携运行时，`pip install -r requirements-gui.txt`（pyproj），自检 `tkinter` / `pyproj`。
 7. 打包 `build\bin` + `gui\` + `python\` + `osgb2tiles_gui.py` + 图标 + `docs\使用说明.md` → `osgb2tiles-win64.zip` + `.sha256`。
 8. `actions/upload-artifact@v4` 保留 30 天。
-9. 独立 `release` job（ubuntu-latest，`needs: windows`）下载 artifact，`gh release` 更新 `latest`：
-   标题带时间与提交号（标签构建带标签名），附件 `--clobber` 覆盖；并发组 `release-latest-update`
-   全局串行，main 推送与打标签并行构建时排队更新，避免 zip / sha256 交叉覆盖。
+9. ~~独立 `release` job 更新滚动 `latest`~~ 已移除（不再维护滚动 Release）：正式发布用版本号 tag
+   手动创建 Release（Releases → Draft a new release，上传 zip / sha256，勾选 Latest）。
 
 ## 耗时预期
 
@@ -43,17 +42,16 @@
 
 ## 产物与下载地址
 
-- Release 页：`https://github.com/HNQX/osgb2tiles/releases/tag/latest`
-- 固定下载链接（每次推送覆盖，地址不变）：
+- Releases 页：`https://github.com/HNQX/osgb2tiles/releases`（每个版本一个独立 Release，最新正式版带 Latest 标记）
+- 固定下载链接（指向最新正式版，地址不变）：
   `https://github.com/HNQX/osgb2tiles/releases/latest/download/osgb2tiles-win64.zip`
 - 校验：同页 `osgb2tiles-win64.zip.sha256`。
-- 每次运行的临时产物：Actions → 该次运行 → Artifacts（30 天）。
+- 每次推送的构建产物：Actions → 该次运行 → Artifacts（30 天）。
 
-## 想出新版本号怎么办
+## 想出新版本怎么办
 
-- **滚动 latest（当前策略）**：地址固定，永远是最新一次完成的构建（main 推送 / `v*` 标签 / 手动触发）。
-- 想留历史版本：`git tag v1.0.5 && git push origin v1.0.5`，会重跑一次编译并更新 `latest`（标题带标签名）。
-  若要"每个 tag 各自一个 Release"，把 `release` job「更新滚动 Release」步骤里的 `$tag` 改成 `$env:GITHUB_REF_NAME` 即可。
+打附注 tag（如 `v1.0.6`）并推送，CI 编译出产物；再基于该 tag 创建正式 Release 并上传
+`osgb2tiles-win64.zip` / `.sha256`、勾选 Latest。历史版本天然保留各自的 Release。
 
 ## 常见失败排查
 
@@ -66,14 +64,12 @@
 | 编译 | ninja 报错 | 见 BUILD_WINDOWS.md 常见坑 |
 | 打包 | `Compress-Archive` 报路径过长 | 已用 `dist\osgb2tiles-win64` 短路径，若改目录名请保持短 |
 | Python | 安装器退出码非 0 / pip 失败 | 检查 python.org 下载与网络；重跑。便携 Python 目标目录为工作区 `python\`，不应提交进 Git |
-| 发布 | `gh release ...` 403 / 下载 artifact 失败 | 确认 `release` job 有 `permissions: contents: write` 与 `actions: read` |
-| 发布 | `gh` 报 `not a git repository` | `release` job 无 checkout，须设置 `GH_REPO: ${{ github.repository }}` |
 
 ## 运行环境
 
 - `runs-on: windows-2022`（**不要用 `windows-latest`**：现在会落到 VS2026 预览镜像，vcpkg baseline 与 MSVC 14.5x 组合未经验证）。
 - 生成器用 **Ninja**：单配置，`CMAKE_RUNTIME_OUTPUT_DIRECTORY=build/bin` 直接生效；
   换成 "Visual Studio 17 2022" 多配置时产物会跑到 `build/bin/Release`，与本项目的部署规则（把插件/proj 拷到 `build/bin`）不一致。
-- 并发组按 `github.ref` + `github.event_name` 划分：main 推送的并行构建会互相取消（省 CI 分钟）；标签构建与手动构建各自独立分组、排队跑完，**不会取消进行中的推送构建**（dispatch 的 `github.ref` 同样是 `refs/heads/main`，只按 ref 分组会误取消）。Release 更新由 `release` job 的并发组 `release-latest-update` 全局串行，不会互相覆盖附件。改完文档别急着连推，等当前构建跑完。
+- 并发组按 `github.ref` + `github.event_name` 划分：main 推送的并行构建会互相取消（省 CI 分钟）；标签构建与手动构建各自独立分组、排队跑完，**不会取消进行中的推送构建**（dispatch 的 `github.ref` 同样是 `refs/heads/main`，只按 ref 分组会误取消）。改完文档别急着连推，等当前构建跑完。
 
 > AI生成

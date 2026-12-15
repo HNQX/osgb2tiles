@@ -5,7 +5,7 @@ cd /d "%~dp0"
 
 echo ============================================================
 echo   osgb2tiles 发版脚本
-echo   打 tag + 推送 main + 推送 tag（自动触发构建并更新 latest Release）
+echo   打 tag + 推送 main + 推送 tag（触发构建；正式 Release 基于该 tag 手动创建）
 echo ============================================================
 echo.
 
@@ -163,8 +163,8 @@ if errorlevel 1 (
 echo.
 echo ============================================================
 echo   完成：%TAG%
-echo   main 与 tag 两次构建会先后更新滚动 Release，几分钟后可下载：
-echo   https://github.com/HNQX/osgb2tiles/releases/tag/latest
+echo   构建产物在 Actions Artifacts（30 天保留）。请基于该 tag 手动创建正式 Release：
+echo   https://github.com/HNQX/osgb2tiles/releases/new?tag=%TAG%
 echo   构建进度：https://github.com/HNQX/osgb2tiles/actions
 echo.
 echo   记得去 https://github.com/settings/tokens 撤销刚才的 token
