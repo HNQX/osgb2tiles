@@ -5,7 +5,7 @@ cd /d "%~dp0"
 
 echo ============================================================
 echo   osgb2tiles 发版脚本
-echo   打 tag + 推送 main + 推送 tag（触发构建；正式 Release 基于该 tag 手动创建）
+echo   打 tag + 推送 main + 推送 tag（构建后自动发布该版本号的正式 Release）
 echo ============================================================
 echo.
 
@@ -83,6 +83,13 @@ if not errorlevel 1 (
 )
 echo.
 
+REM ---------- 4.5 输入附注（作为 Release 说明） ----------
+echo 附注会全文作为该版本 Release 的说明，建议写新功能清单（一行内用顿号分隔，勿用引号）。
+set "NOTE="
+set /p "NOTE=附注（回车=默认 osgb2tiles %TAG%）："
+if not defined NOTE set "NOTE=osgb2tiles %TAG%"
+echo.
+
 REM ---------- 5. 输入 token ----------
 echo 需要一个 GitHub classic token（勾 repo 权限）。
 echo   https://github.com/settings/tokens
@@ -114,10 +121,12 @@ REM ---------- 7. 确认 ----------
 echo 将要执行：
 echo   1) 推送 main 到 origin
 echo   2) 在 HEAD 上创建附注 tag %TAG%
-echo   3) 推送 %TAG%，触发 Actions 构建并更新滚动 latest Release
+echo   3) 推送 %TAG%，CI 构建完成后自动创建正式 Release %TAG%
 echo.
-echo   说明：main 推送与 tag 各触发一次构建，Release 更新全局串行，
-echo         最终 latest 的标题会带上本次 tag（%TAG%）。
+echo   附注（将作为 Release 说明）：%NOTE%
+echo.
+echo   说明：main 推送与 tag 各触发一次构建；tag 构建完成后自动发布
+echo         Release %TAG%（勾选 Latest），历史版本各自独立保留。
 echo.
 echo   仓库：https://github.com/HNQX/osgb2tiles
 echo   提交：
@@ -144,7 +153,7 @@ if errorlevel 1 (
 
 echo.
 echo [2/3] 创建 tag %TAG%…
-"%GIT%" tag -a "%TAG%" -m "osgb2tiles %TAG%"
+"%GIT%" tag -a "%TAG%" -m "%NOTE%"
 if errorlevel 1 (
     echo [失败] 创建 tag 失败。
     goto :fail
@@ -163,8 +172,8 @@ if errorlevel 1 (
 echo.
 echo ============================================================
 echo   完成：%TAG%
-echo   构建产物在 Actions Artifacts（30 天保留）。请基于该 tag 手动创建正式 Release：
-echo   https://github.com/HNQX/osgb2tiles/releases/new?tag=%TAG%
+echo   CI 构建完成后自动创建正式 Release（上传 zip + sha256、勾选 Latest），无需手动操作。
+echo   本次 Release：https://github.com/HNQX/osgb2tiles/releases/tag/%TAG%
 echo   构建进度：https://github.com/HNQX/osgb2tiles/actions
 echo.
 echo   记得去 https://github.com/settings/tokens 撤销刚才的 token

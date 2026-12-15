@@ -145,8 +145,8 @@ ISCC.exe 为用户级安装、不在 PATH，需写全路径（旧开发机路径
 | 步骤 | 操作 | 说明 |
 |------|------|------|
 | 1 推送 main | `git push origin main` | 触发 CI 编译 + 打包（产物在 Actions Artifacts，30 天保留） |
-| 2 打版本标签 | 双击仓库根 `发布新版本.bat`，输入 tag / Token / 可选代理 | 创建并推送附注 tag，触发同款构建 |
-| 3 建 Release | Releases → Draft a new release 选该 tag，从 Artifacts 上传 `osgb2tiles-win64.zip` + `.sha256`，勾选 Latest | 正式发布；`releases/latest` 固定下载地址指向最新正式版 |
+| 2 打版本标签 | 双击仓库根 `发布新版本.bat`，输入 tag / Token / 可选代理 | 创建并推送附注 tag（附注写新功能清单，会作为 Release 说明） |
+| 3 自动发布 | 无需操作：CI 构建完成后自动创建该版本号 Release，上传 `osgb2tiles-win64.zip` + `.sha256`、勾选 Latest | 正式发布；`releases/latest` 固定下载地址指向最新正式版 |
 
 - 手动重跑：Actions 页面 `workflow_dispatch`，或 `gh workflow run "Windows Build & Release"`。
 - 并发行为：main 推送互相取消；标签与手动构建各自独立分组、排队跑完。详见 `docs/CI.md`。

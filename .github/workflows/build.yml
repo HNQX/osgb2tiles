@@ -2,10 +2,10 @@ name: Windows Build & Release
 
 # 触发方式：
 #   * 推送到 main          -> 编译（产物保留在 Artifacts，30 天）
-#   * 打 v* 标签           -> 编译
+#   * 打 v* 标签           -> 编译 + 自动创建该版本号的正式 Release（含 win64 包）
 #   * 手动 workflow_dispatch -> 编译
-# 不再维护滚动 latest Release：正式发布用版本号 tag，基于它创建正式 Release
-#（勾选 Latest），releases/latest 固定地址始终指向最新正式版
+# 不维护滚动 latest Release：每个版本号 tag 一个独立正式 Release（勾选 Latest），
+# 历史版本全部保留、一眼可辨；releases/latest 固定地址始终指向最新正式版
 on:
   push:
     branches: [main]
@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 300
 
     permissions:
-      # 构建 job 只需 checkout 的读权限（正式 Release 在 GitHub 端按版本手动创建）
+      # 构建 job 只需 checkout 的读权限（正式 Release 由下方 release job 按 tag 自动创建）
       contents: read
 
     steps:
@@ -200,3 +200,75 @@ jobs:
             osgb2tiles-win64.zip
             osgb2tiles-win64.zip.sha256
           retention-days: 30
+
+  release:
+    name: 发布正式 Release（tag 版本号）
+    needs: windows
+    # 仅 v* 标签触发：推送 main 与手动构建只编译不发布；
+    # 每个版本号 tag 一个独立正式 Release，不维护滚动 latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 同一标签重打时排队串行，避免交叉覆盖附件；
+    # 不同标签各自独立的 Release，互不阻塞（旧滚动 latest 才需要全局串行）
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: osgb2tiles-win64
+          path: dist
+
+      - name: 创建版本号正式 Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # 本 job 无 checkout，gh 无法从 git remote 推断仓库，必须显式指定
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+
+          # Release 说明优先用附注 tag 的全文（发布规范：附注里写新功能清单）
+          $notes = $null
+          $ref = gh api "repos/$env:GH_REPO/git/ref/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -eq 0 -and $ref.object.type -eq 'tag') {
+            $tagObj = gh api $ref.object.url | ConvertFrom-Json
+            if ($LASTEXITCODE -eq 0 -and $tagObj.message) { $notes = $tagObj.message }
+          }
+          if (-not $notes) {
+            # 轻量 tag 无附注：退化为构建信息说明
+            $notes = @(
+              'Windows x64 免安装版，由 GitHub Actions 自动编译并打包。'
+              ''
+              ('- 提交: `{0}`' -f $env:GITHUB_SHA)
+              ('- 运行记录: {0}/{1}/actions/runs/{2}' -f $env:GITHUB_SERVER_URL, $env:GITHUB_REPOSITORY, $env:GITHUB_RUN_ID)
+              '- 校验: 下载后对比 osgb2tiles-win64.zip.sha256'
+              '- Python: 内置便携版 3.12.10（含 tkinter / pyproj），无需安装 Python'
+              ''
+              '解压后双击 `启动PythonGUI.cmd` 运行完整 Python GUI。'
+            ) -join "`n"
+          }
+
+          # 写临时文件传 --notes-file，避免命令行转义吞掉附注里的引号/反引号/美元符
+          $notes | Set-Content -Path "$env:RUNNER_TEMP/release-notes.md" -NoNewline -Encoding utf8
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            # tag 已随推送存在，无需 --target。
+            # 注意：不能加 --prerelease。标记为 pre-release 的 Release 不会出现在
+            # /releases/latest 里，导致 README 里写死的固定下载地址 404。
+            gh release create $tag --latest --title "$tag" --notes-file "$env:RUNNER_TEMP/release-notes.md"
+          } else {
+            # 重打 tag：覆盖更新同一版本号的 Release（幂等）
+            gh release edit $tag --latest --prerelease=false --title "$tag" --notes-file "$env:RUNNER_TEMP/release-notes.md"
+          }
+          if ($LASTEXITCODE -ne 0) { throw '创建/编辑 Release 失败' }
+
+          gh release upload $tag dist/osgb2tiles-win64.zip dist/osgb2tiles-win64.zip.sha256 --clobber
+          if ($LASTEXITCODE -ne 0) { throw '上传 Release 附件失败' }
+          Write-Host "已发布 Release: $env:GITHUB_SERVER_URL/$env:GH_REPO/releases/tag/$tag"

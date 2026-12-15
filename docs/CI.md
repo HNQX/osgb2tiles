@@ -27,8 +27,9 @@
 6. 用官方 Python 3.12.10 安装器在 runner 上铺出便携运行时，`pip install -r requirements-gui.txt`（pyproj），自检 `tkinter` / `pyproj`。
 7. 打包 `build\bin` + `gui\` + `python\` + `osgb2tiles_gui.py` + 图标 + `docs\使用说明.md` → `osgb2tiles-win64.zip` + `.sha256`。
 8. `actions/upload-artifact@v4` 保留 30 天。
-9. ~~独立 `release` job 更新滚动 `latest`~~ 已移除（不再维护滚动 Release）：正式发布用版本号 tag
-   手动创建 Release（Releases → Draft a new release，上传 zip / sha256，勾选 Latest）。
+9. 独立 `release` job（仅 `v*` 标签触发）：下载构建产物，自动创建该版本号的正式 Release，
+   上传 `osgb2tiles-win64.zip` / `.sha256`、勾选 Latest。说明优先用附注 tag 全文，轻量 tag 退化为构建信息。
+   推送 main 与手动构建不触发发布；不维护滚动 latest，历史版本各自独立保留。
 
 ## 耗时预期
 
@@ -50,8 +51,8 @@
 
 ## 想出新版本怎么办
 
-打附注 tag（如 `v1.0.6`）并推送，CI 编译出产物；再基于该 tag 创建正式 Release 并上传
-`osgb2tiles-win64.zip` / `.sha256`、勾选 Latest。历史版本天然保留各自的 Release。
+打附注 tag（如 `v2.3.1`，附注里写新功能清单）并推送：CI 编译完成后由 release job 自动创建
+该版本号的正式 Release（上传 zip / sha256、勾选 Latest），无需任何手动操作。历史版本天然保留各自的 Release。
 
 ## 常见失败排查
 
