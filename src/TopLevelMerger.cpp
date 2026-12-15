@@ -8,6 +8,7 @@
 #define TINYGLTF_NO_STB_IMAGE
 #define TINYGLTF_NO_STB_IMAGE_WRITE
 #include <stb_image.h>
+#include <stb_image_resize2.h>
 #include <tiny_gltf.h>
 
 // WebP 编解码
@@ -631,7 +632,49 @@ bool TopLevelMerger::extractFromTile(const std::string &tilePath,
   return hasGeo;
 }
 
-void TopLevelMerger::buildAtlas(const std::vector<ExtractedBlock> &extracted,
+// ── 块根提取缓存 ─────────────────────────────────────────────────────
+// buildAtlas 的 atlas 槽位固定为 256x256，因此缓存时把纹理预缩到同一
+// 口径：几何全部保留，纹理 >256 时双线性缩到 256x256；之后 buildAtlas
+// 对已预缩纹理的映射退化为恒等拷贝。旧实现是每次最近邻采样，像素与本
+// 实现可能有轻微差异（双线性质量优于最近邻）；合并层仅用于远景，无影响。
+const TopLevelMerger::ExtractedBlock *
+TopLevelMerger::getCachedExtract(const MergeBlockInfo &block) {
+  const std::string &path = block.rootTilePath;
+  auto it = tileCache_.find(path);
+  if (it != tileCache_.end())
+    return it->second.get(); // 命中（含负缓存：nullptr）
+
+  auto eb = std::make_shared<ExtractedBlock>();
+  bool ok = false;
+  if (!path.empty() && fs::exists(path))
+    ok = extractFromTile(path, *eb);
+
+  if (ok) {
+    // 纹理预缩到 256x256（与 buildAtlas 槽位口径一致）
+    constexpr int lowRes = 256;
+    if (eb->texWidth > lowRes || eb->texHeight > lowRes) {
+      if (!eb->texRGB.empty() && eb->texWidth > 0 && eb->texHeight > 0 &&
+          eb->texRGB.size() >=
+              static_cast<size_t>(eb->texWidth) * eb->texHeight * 3) {
+        std::vector<uint8_t> buf(static_cast<size_t>(lowRes) * lowRes * 3);
+        stbir_resize_uint8_linear(eb->texRGB.data(), eb->texWidth,
+                                  eb->texHeight, 0, buf.data(), lowRes,
+                                  lowRes, 0, STBIR_RGB);
+        eb->texRGB = std::move(buf);
+        eb->texWidth = lowRes;
+        eb->texHeight = lowRes;
+      }
+    }
+  } else {
+    eb.reset(); // 提取失败：负缓存，返回 nullptr
+  }
+
+  const ExtractedBlock *result = eb.get();
+  tileCache_.emplace(path, std::move(eb));
+  return result;
+}
+
+void TopLevelMerger::buildAtlas(const std::vector<const ExtractedBlock *> &extracted,
                                 std::vector<uint8_t> &atlasRGB, int &atlasW,
                                 int &atlasH,
                                 std::vector<std::array<float, 4>> &uvRegions) {
@@ -639,8 +682,8 @@ void TopLevelMerger::buildAtlas(const std::vector<ExtractedBlock> &extracted,
   const int lowRes = 256; // 每个 block 纹理缩到 256x256
 
   int count = 0;
-  for (const auto &eb : extracted) {
-    if (eb.texWidth > 0 && eb.texHeight > 0)
+  for (const auto *ebp : extracted) {
+    if (ebp && ebp->texWidth > 0 && ebp->texHeight > 0)
       ++count;
   }
   if (count == 0) {
@@ -658,9 +701,10 @@ void TopLevelMerger::buildAtlas(const std::vector<ExtractedBlock> &extracted,
 
   int slot = 0;
   for (size_t i = 0; i < extracted.size(); ++i) {
-    const auto &eb = extracted[i];
-    if (eb.texWidth <= 0 || eb.texHeight <= 0)
+    const ExtractedBlock *ebp = extracted[i];
+    if (!ebp || ebp->texWidth <= 0 || ebp->texHeight <= 0)
       continue;
+    const ExtractedBlock &eb = *ebp;
 
     int gx = slot % gridSize;
     int gy = slot / gridSize;
@@ -700,15 +744,12 @@ TopLevelMerger::mergeBlocks(const std::vector<MergeBlockInfo> &blocks,
                             float simplifyRatio) {
   MergedMesh result;
 
-  // 1. 提取所有相关 Block 的几何数据
-  std::vector<ExtractedBlock> extracted(blockIndices.size());
-  std::vector<bool> extractOk(blockIndices.size(), false);
+  // 1. 提取所有相关 Block 的几何数据（带缓存：同一块根只解码一次，
+  //    自底向上递归时上层节点直接复用提取结果）
+  std::vector<const ExtractedBlock *> extracted(blockIndices.size(), nullptr);
 
   for (size_t i = 0; i < blockIndices.size(); ++i) {
-    const auto &bi = blocks[blockIndices[i]];
-    if (!bi.rootTilePath.empty() && fs::exists(bi.rootTilePath)) {
-      extractOk[i] = extractFromTile(bi.rootTilePath, extracted[i]);
-    }
+    extracted[i] = getCachedExtract(blocks[blockIndices[i]]);
   }
 
   // 2. 构建纹理 Atlas
@@ -718,9 +759,10 @@ TopLevelMerger::mergeBlocks(const std::vector<MergeBlockInfo> &blocks,
 
   // 3. 合并几何数据，重映射 UV 到 atlas 坐标
   for (size_t i = 0; i < blockIndices.size(); ++i) {
-    if (!extractOk[i])
+    const auto *ebp = extracted[i];
+    if (!ebp)
       continue;
-    const auto &eb = extracted[i];
+    const auto &eb = *ebp;
     uint32_t baseVtx = static_cast<uint32_t>(result.vertices.size() / 3);
 
     // 顶点

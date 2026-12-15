@@ -2,7 +2,9 @@
 
 #include "Config.h"
 #include <nlohmann/json.hpp>
-#include <osg/BoundingBox>
+#include <osg/BoundingBox.h>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -89,13 +91,19 @@ private:
   /// 读取 b3dm/glb 文件并提取几何 + 纹理
   bool extractFromTile(const std::string &tilePath, ExtractedBlock &out);
 
+  /// 带缓存的块根提取：同一 rootTilePath 只解码一次（含纹理预缩到 256，
+  /// 与 buildAtlas 的槽位尺寸一致）。返回 nullptr 表示该块无几何。
+  /// 合并树自底向上每层都要重组多个块，无缓存时块根总解码次数 ≈ 层数×块数，
+  /// 是根合并阶段的主要耗时；缓存后降为每块一次。
+  const ExtractedBlock *getCachedExtract(const MergeBlockInfo &block);
+
   /// 合并多个 Block 几何为一个 mesh + atlas
   MergedMesh mergeBlocks(const std::vector<MergeBlockInfo> &blocks,
                          const std::vector<int> &blockIndices,
                          float simplifyRatio = 0.1f);
 
   /// 创建纹理 atlas (简单 strip 排列)
-  void buildAtlas(const std::vector<ExtractedBlock> &extracted,
+  void buildAtlas(const std::vector<const ExtractedBlock *> &extracted,
                   std::vector<uint8_t> &atlasRGB, int &atlasW, int &atlasH,
                   std::vector<std::array<float, 4>> &uvRegions);
 
@@ -105,6 +113,10 @@ private:
   // ── Step 3: 写出 ─────────────────────────────────────────────
   /// 合并瓦片实际使用的扩展名（.b3dm / .glb），供 top/tileset.json 引用
   std::string mergedTileExt_ = ".b3dm";
+
+  /// 块根提取缓存：rootTilePath → 预缩后的几何+纹理（merge 单线程访问，无锁）
+  /// 首次提取失败的块以空 shared_ptr 缓存（负缓存），避免反复读盘重试。
+  std::map<std::string, std::shared_ptr<ExtractedBlock>> tileCache_;
 
   /// 将 MergedMesh 写为 b3dm/glb 文件
   bool writeMergedTile(const MergedMesh &mesh, const std::string &outPath,

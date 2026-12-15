@@ -435,8 +435,11 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
                                 const std::string &blockDirName,
                                 const std::string &globalOutputDir,
                                 const ConvertConfig &cfg, ThreadPool &pool,
-                                std::atomic<int> &totalConverted,
+                                size_t numWorkers, std::atomic<int> &totalConverted,
                                 std::mutex &logMtx, StageTimings &timings) {
+  if (numWorkers == 0)
+    numWorkers = std::max<size_t>(1, pool.size());
+
   BlockResult result;
   result.blockName = fs::path(rootOsgbPath).stem().string();
 
@@ -463,11 +466,15 @@ static BlockResult processBlock(const std::string &rootOsgbPath,
   //    不再预先 DFS 收集路径再重复解析。
 
   // 3. Three-stage pipeline:
-  //   Stage1: 1 std::thread  - osgDB::readNodeFile (OSG global lock, serial)
-  //   Stage2: N std::threads - extractFromNode, parallel JPEG decode (no pool,
-  //   avoids deadlock) Stage3: N pool threads - simplify/encode/write (uses
-  //   pool)
-  size_t numWorkers = std::max<size_t>(1, pool.size());
+  //   Stage1: 1 std::thread  - osgDB::readNodeFile（块内串行喂料；Block 级
+  //   并行时多个块的 Stage1 互不影响，OSG Registry 内部锁保护插件加载与缓存）
+  //   Stage2: numWorkers 个 std::threads - extractFromNode, parallel JPEG
+  //   decode (no pool, avoids deadlock)
+  //   Stage3: numWorkers 个 pool 任务 - simplify/encode/write（共享外部
+  //   ThreadPool，多块并发时各块的 Stage3 任务交错填充池线程；Stage3 仅
+  //   消费各自块的 workQueue，不等待其他池任务，无死锁环）
+  //   numWorkers 由调用方传入：块级并行时 = pool.size()/并行块数，
+  //   保证所有块的 Stage3 总数不超过池线程数。
   std::string ext = (cfg.tileFormat == "b3dm") ? ".b3dm" : ".glb";
 
   // 根瓦片文件名取自根 .osgb 的文件名（stem），不一定等于 blockDirName
@@ -1062,8 +1069,6 @@ int main(int argc, char *argv[]) {
   std::mutex logMtx;
   StageTimings stageTimings;
 
-  std::vector<BlockResult> blockResults;
-
   // ── 为每个根瓦片分配唯一的输出目录名 ──────────────────────────
   // 以根 .osgb 的文件名（stem）为基名：ContextCapture 布局下它与父目录名
   // 一致（行为不变）；大疆智图布局下根文件叫 Block.osgb，用 stem 才能与
@@ -1090,15 +1095,81 @@ int main(int argc, char *argv[]) {
     blockDirNames.push_back(name);
   }
 
-  int blockIdx = 0;
-  for (size_t ri = 0; ri < rootNodes.size(); ++ri) {
-    const auto &rn = rootNodes[ri];
-    ++blockIdx;
-    LOG_INFO("[Block " + std::to_string(blockIdx) + "/" +
-             std::to_string(rootNodes.size()) + "] Processing: " + rn.nodeId);
-    auto br = processBlock(rn.osgbPath, blockDirNames[ri], cfg.outputPath, cfg,
-                           pool, totalConverted, logMtx, stageTimings);
-    blockResults.push_back(std::move(br));
+  // ── Block 级并行 ─────────────────────────────────────────────
+  // 单块流水线里 Stage1 读取是串行喂料口（数万个小 .osgb 顺序打开+解析时，
+  // Stage2/Stage3 大部分时间在等料；实测 4.2 万文件任务平均 CPU <1 核）。
+  // 多块数据并发处理多个块，多条读取流水线交错填满 CPU。
+  // 安全性：OSG DatabasePager 本身就是多线程并发 readNodeFile 的设计，
+  // Registry 的插件加载/缓存有内部锁；toShortPath 只调内核 API；各块流水
+  // 线状态互不共享；共享 ThreadPool 仅跑 Stage3（只消费各自块的队列，不等
+  // 待其他池任务，无法成环死锁）。
+  // 并行度收敛：单块或池线程 <8 时保持串行（行为与旧版一致）；
+  // ≥8 线程 2 块并发，≥16 线程 4 块。每块 Stage2/Stage3 工作数取
+  // poolThreads/并行块数，保证 Stage3 总数 ≤ 池线程数。
+  const size_t poolThreads = pool.size();
+  size_t blockParallel = 1;
+  if (rootNodes.size() > 1 && poolThreads >= 8)
+    blockParallel = (poolThreads >= 16) ? 4 : 2;
+  const size_t workersPerBlock =
+      std::max<size_t>(1, poolThreads / blockParallel);
+  if (blockParallel > 1)
+    LOG_INFO("Block-parallel: " + std::to_string(blockParallel) +
+             " concurrent blocks x " + std::to_string(workersPerBlock) +
+             " workers (pool " + std::to_string(poolThreads) + ")");
+
+  std::vector<BlockResult> blockResults(rootNodes.size());
+  if (blockParallel <= 1) {
+    int blockIdx = 0;
+    for (size_t ri = 0; ri < rootNodes.size(); ++ri) {
+      const auto &rn = rootNodes[ri];
+      ++blockIdx;
+      LOG_INFO("[Block " + std::to_string(blockIdx) + "/" +
+               std::to_string(rootNodes.size()) + "] Processing: " + rn.nodeId);
+      blockResults[ri] = processBlock(rn.osgbPath, blockDirNames[ri],
+                                      cfg.outputPath, cfg, pool,
+                                      workersPerBlock, totalConverted, logMtx,
+                                      stageTimings);
+    }
+  } else {
+    // 预热 osgDB：串行读一次首个根文件，确保 osgb 插件在并行读取前完成
+    // 加载（Registry 懒加载持锁，先加载可减少并行期争用；代价仅一个小根瓦片）
+    {
+      OsgbReader warmup(cfg.verbose);
+      warmup.readFile(rootNodes.front().osgbPath);
+    }
+
+    std::atomic<size_t> nextBlock{0};
+    std::atomic<size_t> finished{0};
+    std::vector<std::thread> blockThreads;
+    blockThreads.reserve(blockParallel);
+    for (size_t t = 0; t < blockParallel; ++t) {
+      blockThreads.emplace_back([&]() {
+        size_t ri;
+        while ((ri = nextBlock.fetch_add(1)) < rootNodes.size()) {
+          const auto &rn = rootNodes[ri];
+          // 块线程内必须捕获异常，否则 std::terminate 拖垮其余并行块
+          try {
+            blockResults[ri] = processBlock(rn.osgbPath, blockDirNames[ri],
+                                            cfg.outputPath, cfg, pool,
+                                            workersPerBlock, totalConverted,
+                                            logMtx, stageTimings);
+          } catch (const std::exception &e) {
+            LOG_ERROR("Block " + rn.nodeId + " exception: " + e.what());
+            blockResults[ri].ok = false;
+          } catch (...) {
+            LOG_ERROR("Block " + rn.nodeId + " unknown exception");
+            blockResults[ri].ok = false;
+          }
+          const size_t done = finished.fetch_add(1) + 1;
+          // 完成计数单调递增；GUI 进度条按 "[Block i/N]" 解析，保持与串行
+          // 路径同格式（并行下完成顺序不定，用 done 而非块序号保证不回退）
+          LOG_INFO("[Block " + std::to_string(done) + "/" +
+                   std::to_string(rootNodes.size()) + "] done: " + rn.nodeId);
+        }
+      });
+    }
+    for (auto &t : blockThreads)
+      t.join();
   }
 
   // ── 生成全局 tileset.json ─────────────────────────────────────
