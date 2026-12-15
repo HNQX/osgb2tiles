@@ -50,6 +50,8 @@ call "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliar
 nmake
 ```
 
+Release 配置会在编译器支持时启用 IPO/LTO（MSVC `/GL` + `/LTCG`），只影响 `osgb2tiles.exe`，不会启用特定 CPU 指令集。若链接时间过长或需对比，可在 CMake 配置时加 `-DOSGB2TILES_ENABLE_IPO=OFF`。
+
 产物：`build\bin\osgb2tiles.exe`、`build\bin\osgb_viewer.exe`，以及自动部署到 `build\bin` 的：
 
 - `osgPlugins-3.6.5\`（OSG 插件）

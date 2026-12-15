@@ -3,10 +3,11 @@
 """osgb2tiles_gui.py - OSGB→3D Tiles GUI v2.2"""
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, scrolledtext
-import json, os, sys, threading, subprocess, queue, tempfile, re, math, webbrowser
+import copy, json, os, struct, sys, threading, subprocess, queue, tempfile, re, math, webbrowser
 import xml.etree.ElementTree as ET
 import http.server, socketserver
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 APP_TITLE = "OSGB → 3D Tiles 转换工具  v2.2"
 CONFIG_FILE = "osgb2tiles_config.json"
@@ -20,6 +21,597 @@ ICON  = str(_HERE / "osgb2tiles_gui.ico")
 BG="#1e1e2e"; BG2="#181825"; SURF="#313244"; OVL="#45475a"
 FG="#cdd6f4"; FGS="#a6adc8"; FGM="#585b70"
 BLU="#89b4fa"; GRN="#a6e3a1"; RED="#f38ba8"; YLW="#f9e2af"; SKY="#89dceb"; TEA="#94e2d5"
+
+_SOURCE_LOD_RE = re.compile(r"_L(\d+)(?:_|$)")
+
+def _local_tile_asset(tileset_path, uri, output_root):
+    if not isinstance(uri, str):
+        return None
+    parsed = urlsplit(uri)
+    if parsed.scheme or parsed.netloc or not parsed.path:
+        return None
+    candidate = (tileset_path.parent / unquote(parsed.path)).resolve()
+    try:
+        candidate.relative_to(output_root)
+    except ValueError:
+        return None
+    if candidate.suffix.lower() not in (".glb", ".b3dm"):
+        return None
+    return candidate
+
+def _tile_source_lod(tile):
+    content = tile.get("content")
+    uri = content.get("uri") if isinstance(content, dict) else None
+    if not isinstance(uri, str):
+        return None
+    name = Path(unquote(urlsplit(uri).path)).stem
+    match = _SOURCE_LOD_RE.search(name)
+    return int(match.group(1)) if match else None
+
+def _collect_tile_assets(tile, tileset_path, output_root, assets):
+    contents = []
+    content = tile.get("content")
+    if isinstance(content, dict):
+        contents.append(content)
+    extra_contents = tile.get("contents")
+    if isinstance(extra_contents, list):
+        contents.extend(item for item in extra_contents if isinstance(item, dict))
+    for item in contents:
+        asset = _local_tile_asset(tileset_path, item.get("uri"), output_root)
+        if asset:
+            assets.add(asset)
+    for child in tile.get("children", []):
+        if isinstance(child, dict):
+            _collect_tile_assets(child, tileset_path, output_root, assets)
+
+def _tile_count(tile):
+    return 1 + sum(
+        _tile_count(child)
+        for child in tile.get("children", [])
+        if isinstance(child, dict)
+    )
+
+def _prune_tile_children(tile, tileset_path, output_root, max_lod, assets):
+    children = tile.get("children")
+    if not isinstance(children, list):
+        return 0
+
+    kept = []
+    pruned = 0
+    for child in children:
+        if not isinstance(child, dict):
+            kept.append(child)
+            continue
+        lod = _tile_source_lod(child)
+        if lod is not None and lod > max_lod:
+            _collect_tile_assets(child, tileset_path, output_root, assets)
+            pruned += _tile_count(child)
+        else:
+            pruned += _prune_tile_children(
+                child, tileset_path, output_root, max_lod, assets
+            )
+            kept.append(child)
+
+    if kept:
+        tile["children"] = kept
+    else:
+        tile.pop("children", None)
+        tile["geometricError"] = 0
+    return pruned
+
+def _write_json_atomically(path, data):
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n",
+            dir=path.parent, prefix=path.name + ".", suffix=".tmp",
+            delete=False
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            json.dump(data, temporary, ensure_ascii=False, indent=2)
+            temporary.write("\n")
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path and temporary_path.exists():
+            temporary_path.unlink()
+
+def prune_generated_lods(output_dir, max_lod):
+    if max_lod < 0:
+        return 0, 0
+
+    output_root = Path(output_dir).resolve()
+    data_root = output_root / "Data"
+    if not data_root.is_dir():
+        return 0, 0
+
+    tilesets = []
+    candidate_assets = set()
+    pruned_tiles = 0
+    for path in data_root.rglob("tileset.json"):
+        with path.open(encoding="utf-8") as source:
+            data = json.load(source)
+        root = data.get("root")
+        if not isinstance(root, dict):
+            raise ValueError(f"Invalid tileset root: {path}")
+        removed = _prune_tile_children(
+            root, path, output_root, max_lod, candidate_assets
+        )
+        pruned_tiles += removed
+        tilesets.append((path, data, removed > 0))
+
+    retained_assets = set()
+    for path, data, _ in tilesets:
+        _collect_tile_assets(data["root"], path, output_root, retained_assets)
+
+    for path, data, changed in tilesets:
+        if changed:
+            _write_json_atomically(path, data)
+
+    removed_assets = 0
+    for asset in candidate_assets - retained_assets:
+        if asset.is_file():
+            asset.unlink()
+            removed_assets += 1
+    return pruned_tiles, removed_assets
+
+_GLB_JSON_CHUNK = 0x4E4F534A
+_GLB_BIN_CHUNK = 0x004E4942
+
+def _read_glb(data):
+    if len(data) < 20:
+        raise ValueError("GLB 文件过短")
+    magic, version, total_length = struct.unpack_from("<4sII", data, 0)
+    if magic != b"glTF" or version != 2 or total_length != len(data):
+        raise ValueError("不支持的 GLB 文件头")
+
+    document = None
+    binary = None
+    offset = 12
+    while offset < total_length:
+        if offset + 8 > total_length:
+            raise ValueError("GLB chunk 头不完整")
+        chunk_length, chunk_type = struct.unpack_from("<II", data, offset)
+        offset += 8
+        end = offset + chunk_length
+        if end > total_length:
+            raise ValueError("GLB chunk 超出文件长度")
+        chunk = data[offset:end]
+        if chunk_type == _GLB_JSON_CHUNK:
+            if document is not None:
+                raise ValueError("GLB 包含多个 JSON chunk")
+            document = json.loads(chunk.decode("utf-8"))
+        elif chunk_type == _GLB_BIN_CHUNK:
+            if binary is not None:
+                raise ValueError("GLB 包含多个 BIN chunk")
+            binary = chunk
+        else:
+            raise ValueError("GLB 包含无法安全合并的未知 chunk")
+        offset = end
+
+    if document is None:
+        raise ValueError("GLB 缺少 JSON chunk")
+    buffers = document.get("buffers", [])
+    if len(buffers) != 1 or "uri" in buffers[0]:
+        raise ValueError("仅支持单个内嵌 buffer 的 GLB")
+    byte_length = buffers[0].get("byteLength")
+    if not isinstance(byte_length, int) or byte_length < 0:
+        raise ValueError("GLB buffer.byteLength 无效")
+    binary = binary or b""
+    if byte_length > len(binary):
+        raise ValueError("GLB BIN chunk 小于 buffer.byteLength")
+    return document, binary[:byte_length]
+
+def _read_tile_glb(path):
+    data = path.read_bytes()
+    if path.suffix.lower() != ".b3dm":
+        return data
+    if len(data) < 28 or data[:4] != b"b3dm":
+        raise ValueError(f"无效的 B3DM 文件: {path}")
+    version, total, ft_json, ft_bin, bt_json, bt_bin = struct.unpack_from(
+        "<6I", data, 4
+    )
+    glb_offset = 28 + ft_json + ft_bin + bt_json + bt_bin
+    if version != 1 or total != len(data) or glb_offset >= len(data):
+        raise ValueError(f"B3DM 头长度无效: {path}")
+    return data[glb_offset:]
+
+def _serialize_glb(document, binary):
+    document["buffers"] = [{"byteLength": len(binary)}]
+    json_chunk = json.dumps(
+        document, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    json_chunk += b" " * ((-len(json_chunk)) % 4)
+    bin_chunk = binary + b"\0" * ((-len(binary)) % 4)
+    total_length = 12 + 8 + len(json_chunk) + 8 + len(bin_chunk)
+    if total_length > 0xFFFFFFFF:
+        raise ValueError("合并后的 GLB 超过 4GB 限制")
+    data = bytearray(struct.pack("<4sII", b"glTF", 2, total_length))
+    data.extend(struct.pack("<II", len(json_chunk), _GLB_JSON_CHUNK))
+    data.extend(json_chunk)
+    data.extend(struct.pack("<II", len(bin_chunk), _GLB_BIN_CHUNK))
+    data.extend(bin_chunk)
+    return data
+
+def _write_binary_atomically(path, data):
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=path.parent, prefix=path.name + ".", suffix=".tmp",
+            delete=False
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(data)
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path and temporary_path.exists():
+            temporary_path.unlink()
+
+def _write_glb(path, document, binary):
+    _write_binary_atomically(path, _serialize_glb(document, binary))
+
+def _offset_texture_infos(value, texture_offset, key=""):
+    if isinstance(value, dict):
+        if key.endswith("Texture") and isinstance(value.get("index"), int):
+            value["index"] += texture_offset
+        for child_key, child in value.items():
+            _offset_texture_infos(child, texture_offset, child_key)
+    elif isinstance(value, list):
+        for child in value:
+            _offset_texture_infos(child, texture_offset)
+
+def _build_merged_glb(paths):
+    documents = []
+    binaries = []
+    for path in paths:
+        document, binary = _read_glb(_read_tile_glb(path))
+        if document.get("extensions") or any(
+            document.get(key) for key in ("animations", "cameras", "skins")
+        ):
+            raise ValueError(f"GLB 含有暂不支持合并的扩展数据: {path.name}")
+        documents.append(document)
+        binaries.append(binary)
+
+    asset_version = documents[0].get("asset", {}).get("version")
+    if any(doc.get("asset", {}).get("version") != asset_version for doc in documents):
+        raise ValueError("同组 GLB 的 glTF 版本不一致")
+
+    array_names = (
+        "bufferViews", "accessors", "images", "samplers", "textures",
+        "materials", "meshes", "nodes"
+    )
+    merged = copy.deepcopy(documents[0])
+    for name in array_names:
+        merged[name] = []
+    merged["scenes"] = []
+    merged["scene"] = 0
+    merged["buffers"] = []
+    merged["extensionsUsed"] = []
+    merged["extensionsRequired"] = []
+    binary_out = bytearray()
+    scene_nodes = []
+    for doc, source_binary in zip(documents, binaries):
+        offsets = {name: len(merged[name]) for name in array_names}
+        binary_base = (len(binary_out) + 3) & ~3
+        binary_out.extend(b"\0" * (binary_base - len(binary_out)))
+        binary_out.extend(source_binary)
+
+        for view in doc.get("bufferViews", []):
+            view = copy.deepcopy(view)
+            if view.get("buffer", 0) != 0:
+                raise ValueError("GLB bufferView 引用了非零 buffer")
+            byte_offset = view.get("byteOffset", 0)
+            byte_length = view.get("byteLength", -1)
+            if (not isinstance(byte_offset, int) or not isinstance(byte_length, int)
+                    or byte_offset < 0 or byte_length < 0
+                    or byte_offset + byte_length > len(source_binary)):
+                raise ValueError("GLB bufferView 超出 BIN chunk")
+            view["buffer"] = 0
+            view["byteOffset"] = binary_base + byte_offset
+            merged["bufferViews"].append(view)
+
+        for accessor in doc.get("accessors", []):
+            accessor = copy.deepcopy(accessor)
+            if "bufferView" in accessor:
+                accessor["bufferView"] += offsets["bufferViews"]
+            sparse = accessor.get("sparse", {})
+            if sparse:
+                sparse["indices"]["bufferView"] += offsets["bufferViews"]
+                sparse["values"]["bufferView"] += offsets["bufferViews"]
+            merged["accessors"].append(accessor)
+
+        for image in doc.get("images", []):
+            image = copy.deepcopy(image)
+            if "uri" in image:
+                raise ValueError("GLB 含有外部纹理，不能安全合并")
+            if "bufferView" in image:
+                image["bufferView"] += offsets["bufferViews"]
+            merged["images"].append(image)
+
+        for sampler in doc.get("samplers", []):
+            merged["samplers"].append(copy.deepcopy(sampler))
+
+        for texture in doc.get("textures", []):
+            texture = copy.deepcopy(texture)
+            if isinstance(texture.get("source"), int) and texture["source"] >= 0:
+                texture["source"] += offsets["images"]
+            if isinstance(texture.get("sampler"), int) and texture["sampler"] >= 0:
+                texture["sampler"] += offsets["samplers"]
+            for name in ("KHR_texture_basisu", "EXT_texture_webp"):
+                extension = texture.get("extensions", {}).get(name)
+                if isinstance(extension, dict) and isinstance(extension.get("source"), int):
+                    extension["source"] += offsets["images"]
+            merged["textures"].append(texture)
+
+        for material in doc.get("materials", []):
+            material = copy.deepcopy(material)
+            _offset_texture_infos(material, offsets["textures"])
+            merged["materials"].append(material)
+
+        for mesh in doc.get("meshes", []):
+            mesh = copy.deepcopy(mesh)
+            if mesh.get("extensions"):
+                raise ValueError("GLB mesh 含有暂不支持重映射的扩展")
+            for primitive in mesh.get("primitives", []):
+                unsupported = set(primitive.get("extensions", {})) - {
+                    "KHR_draco_mesh_compression"
+                }
+                if unsupported:
+                    raise ValueError(
+                        "GLB primitive 含有暂不支持重映射的扩展: "
+                        + ", ".join(sorted(unsupported))
+                    )
+                primitive["attributes"] = {
+                    key: index + offsets["accessors"]
+                    for key, index in primitive.get("attributes", {}).items()
+                }
+                if isinstance(primitive.get("indices"), int):
+                    primitive["indices"] += offsets["accessors"]
+                if isinstance(primitive.get("material"), int) and primitive["material"] >= 0:
+                    primitive["material"] += offsets["materials"]
+                for target in primitive.get("targets", []):
+                    for key, index in target.items():
+                        target[key] = index + offsets["accessors"]
+                draco = primitive.get("extensions", {}).get(
+                    "KHR_draco_mesh_compression"
+                )
+                if draco:
+                    draco["bufferView"] += offsets["bufferViews"]
+                    draco["attributes"] = {
+                        key: index + offsets["accessors"]
+                        for key, index in draco.get("attributes", {}).items()
+                    }
+            merged["meshes"].append(mesh)
+
+        node_offset = offsets["nodes"]
+        for node in doc.get("nodes", []):
+            node = copy.deepcopy(node)
+            if node.get("extensions"):
+                raise ValueError("GLB node 含有暂不支持重映射的扩展")
+            if isinstance(node.get("mesh"), int):
+                node["mesh"] += offsets["meshes"]
+            node["children"] = [
+                child + node_offset for child in node.get("children", [])
+            ]
+            merged["nodes"].append(node)
+
+        scenes = doc.get("scenes", [])
+        if scenes:
+            scene_index = doc.get("scene", 0)
+            if scene_index < 0 or scene_index >= len(scenes):
+                raise ValueError("GLB 默认 scene 索引无效")
+            scene_nodes.extend(
+                node + node_offset for node in scenes[scene_index].get("nodes", [])
+            )
+        else:
+            child_nodes = {
+                child
+                for node in doc.get("nodes", [])
+                for child in node.get("children", [])
+            }
+            scene_nodes.extend(
+                node_offset + index
+                for index in range(len(doc.get("nodes", [])))
+                if index not in child_nodes
+            )
+
+        for key in ("extensionsUsed", "extensionsRequired"):
+            for extension in doc.get(key, []):
+                if extension not in merged[key]:
+                    merged[key].append(extension)
+    binary_out.extend(b"\0" * ((-len(binary_out)) % 4))
+    merged["buffers"] = [{"byteLength": len(binary_out)}]
+    merged["scenes"] = [{"nodes": scene_nodes}]
+    merged.setdefault("asset", {})["generator"] = "osgb2tiles sibling LOD merge"
+    return merged, bytes(binary_out)
+
+def _merge_glb_files(paths, output_path):
+    document, binary = _build_merged_glb(paths)
+    _write_glb(output_path, document, binary)
+
+def _merge_deep_lod_children(children, parent, tileset_path, output_root,
+                             created_assets, obsolete_assets, stats):
+    if not children:
+        return children
+    if any(not isinstance(child, dict) for child in children):
+        return _merge_children_individually(
+            children, tileset_path, output_root,
+            created_assets, obsolete_assets, stats
+        )
+    lods = [_tile_source_lod(child) for child in children]
+    if (len(children) < 2 or lods[0] is None or lods[0] < 21
+            or any(level != lods[0] for level in lods)
+            or any(not isinstance(child.get("content"), dict)
+                   or "uri" not in child["content"] for child in children)):
+        return _merge_children_individually(
+            children, tileset_path, output_root,
+            created_assets, obsolete_assets, stats
+        )
+
+    common_keys = set(children[0]) - {
+        "boundingVolume", "content", "geometricError", "children"
+    }
+    if any(set(child) - {
+        "boundingVolume", "content", "geometricError", "children"
+    } != common_keys for child in children):
+        return _merge_children_individually(
+            children, tileset_path, output_root,
+            created_assets, obsolete_assets, stats
+        )
+    if any(
+        child.get(key) != children[0].get(key)
+        for key in common_keys for child in children[1:]
+    ):
+        return _merge_children_individually(
+            children, tileset_path, output_root,
+            created_assets, obsolete_assets, stats
+        )
+
+    source_assets = []
+    suffixes = set()
+    for child in children:
+        asset = _local_tile_asset(
+            tileset_path, child["content"].get("uri"), output_root
+        )
+        if asset is None:
+            raise ValueError("细层瓦片不是输出目录内的本地 GLB/B3DM")
+        if asset.parent != tileset_path.parent.resolve():
+            raise ValueError("细层瓦片引用跨出了当前 block 目录")
+        source_assets.append(asset)
+        suffixes.add(asset.suffix.lower())
+    if len(suffixes) != 1:
+        raise ValueError("同一细层组混用了 GLB 和 B3DM")
+
+    parent_content = parent.get("content")
+    parent_asset = (
+        _local_tile_asset(tileset_path, parent_content.get("uri"), output_root)
+        if isinstance(parent_content, dict) else None
+    )
+    base_name = parent_asset.stem if parent_asset else source_assets[0].stem
+    output_path = tileset_path.parent / f"{base_name}_L{lods[0]}_siblings{suffixes.pop()}"
+    uri = "./" + output_path.name
+
+    grandchildren = []
+    for child, asset in zip(children, source_assets):
+        grandchildren.extend(child.get("children", []))
+        obsolete_assets.add(asset)
+    merged_node = {
+        key: copy.deepcopy(children[0][key]) for key in common_keys
+    }
+    merged_node.update({
+        "boundingVolume": _tile_bbox_box_for_group(children),
+        "geometricError": max(
+            float(child.get("geometricError", 0)) for child in children
+        ),
+        "content": {"uri": uri},
+    })
+    if grandchildren:
+        merged_node["children"] = _merge_deep_lod_children(
+            grandchildren, merged_node, tileset_path, output_root,
+            created_assets, obsolete_assets, stats
+        )
+
+    _write_merged_tile_content(source_assets, output_path)
+    created_assets.add(output_path)
+    stats["groups"] += 1
+    stats["tiles"] += len(source_assets)
+    return [merged_node]
+
+def _tile_bbox_box_for_group(tiles):
+    corners = []
+    for tile in tiles:
+        box = tile.get("boundingVolume", {}).get("box")
+        if not isinstance(box, list) or len(box) != 12:
+            raise ValueError("细层瓦片缺少有效的 boundingVolume.box")
+        center = box[:3]
+        axes = (box[3:6], box[6:9], box[9:12])
+        for x_sign in (-1, 1):
+            for y_sign in (-1, 1):
+                for z_sign in (-1, 1):
+                    corners.append([
+                        center[i] + x_sign * axes[0][i]
+                        + y_sign * axes[1][i] + z_sign * axes[2][i]
+                        for i in range(3)
+                    ])
+    minimum = [min(point[i] for point in corners) for i in range(3)]
+    maximum = [max(point[i] for point in corners) for i in range(3)]
+    midpoint = [(minimum[i] + maximum[i]) / 2 for i in range(3)]
+    half = [(maximum[i] - minimum[i]) / 2 for i in range(3)]
+    return {"box": [
+        midpoint[0], midpoint[1], midpoint[2],
+        half[0], 0, 0, 0, half[1], 0, 0, 0, half[2]
+    ]}
+
+def _merge_children_individually(children, tileset_path, output_root,
+                                 created_assets, obsolete_assets, stats):
+    for child in children:
+        if isinstance(child, dict) and isinstance(child.get("children"), list):
+            child["children"] = _merge_deep_lod_children(
+                child["children"], child, tileset_path, output_root,
+                created_assets, obsolete_assets, stats
+            )
+    return children
+
+def _write_merged_tile_content(paths, output_path):
+    if output_path.suffix.lower() == ".b3dm":
+        ft_json = b'{"BATCH_LENGTH":0}'
+        ft_json += b" " * ((-len(ft_json)) % 8)
+        bt_json = b"{}"
+        bt_json += b" " * ((-len(bt_json)) % 8)
+        document, binary = _build_merged_glb(paths)
+        glb = _serialize_glb(document, binary)
+        total = 28 + len(ft_json) + len(bt_json) + len(glb)
+        if total > 0xFFFFFFFF:
+            raise ValueError("合并后的 B3DM 超过 4GB 限制")
+        header = struct.pack("<4s6I", b"b3dm", 1, total, len(ft_json), 0,
+                             len(bt_json), 0)
+        _write_binary_atomically(output_path, header + ft_json + bt_json + glb)
+    else:
+        _merge_glb_files(paths, output_path)
+
+def merge_deep_lod_siblings(output_dir):
+    output_root = Path(output_dir).resolve()
+    data_root = output_root / "Data"
+    if not data_root.is_dir():
+        return 0, 0, 0
+
+    group_count = 0
+    tile_count = 0
+    deleted_count = 0
+    for tileset_path in sorted(data_root.glob("*/tileset.json")):
+        with tileset_path.open(encoding="utf-8") as source:
+            data = json.load(source)
+        root = data.get("root")
+        if not isinstance(root, dict):
+            raise ValueError(f"Invalid tileset root: {tileset_path}")
+
+        created_assets = set()
+        obsolete_assets = set()
+        stats = {"groups": 0, "tiles": 0}
+        try:
+            children = root.get("children")
+            if isinstance(children, list):
+                root["children"] = _merge_deep_lod_children(
+                    children, root, tileset_path, output_root,
+                    created_assets, obsolete_assets, stats
+                )
+            if stats["groups"]:
+                _write_json_atomically(tileset_path, data)
+        except Exception:
+            for asset in created_assets:
+                if asset.is_file():
+                    asset.unlink()
+            raise
+        if stats["groups"]:
+            retained_assets = set()
+            _collect_tile_assets(root, tileset_path, output_root, retained_assets)
+            for asset in obsolete_assets - retained_assets:
+                if asset.is_file():
+                    asset.unlink()
+                    deleted_count += 1
+            group_count += stats["groups"]
+            tile_count += stats["tiles"]
+
+    return group_count, tile_count, deleted_count
 
 def _gauss_inv(x,y,z=0):
     a=6378137.;f=1/298.257222101;e2=2*f-f*f;ep2=e2/(1-e2)
@@ -248,6 +840,8 @@ class App(tk.Tk):
         self.v_draco=tk.BooleanVar(value=False)
         self.v_draco_bits=tk.StringVar(value="14")
         self.v_geo_err=tk.DoubleVar(value=0.5)
+        self.v_max_lod=tk.StringVar(value="-1")
+        self.v_merge_fine=tk.BooleanVar(value=True)
         self.v_merge_root=tk.BooleanVar(value=False)
         self.v_cfg=tk.StringVar(value=str(Path.cwd()/CONFIG_FILE))
         # 七参数纠正后锁定的坐标（None表示未锁定）
@@ -374,7 +968,15 @@ class App(tk.Tk):
         self._gell=tk.Label(r6,text="0.50",fg=TEA,bg=BG2,font=("Consolas",9),width=4); self._gell.pack(side="left")
         sl2.configure(command=lambda v:self._gell.configure(text=f"{float(v):.2f}"))
         L(r6," (越大加载越激进)",fg=FGM).pack(side="left")
-        # 行7：根节点合并
+        # 行7：限制最深源 LOD，避免生成过多极小瓦片
+        r6b=tk.Frame(of,bg=BG2); r6b.pack(fill="x",pady=(0,4))
+        L(r6b,"最高源 LOD:",fg=BLU).pack(side="left")
+        ttk.Spinbox(r6b,from_=-1,to=30,textvariable=self.v_max_lod,width=5).pack(side="left",padx=4)
+        L(r6b,"-1 保留全部；20 清理 L21+（近景细节减少）",fg=FGM).pack(side="left")
+        r6c=tk.Frame(of,bg=BG2); r6c.pack(fill="x",pady=(0,4))
+        C(r6c,"合并 L21+ 同父细层瓦片（减少请求，保留几何）",self.v_merge_fine).pack(side="left")
+        L(r6c,"同组邻近区域会一起下载；支持 GLB/B3DM",fg=FGM).pack(side="left",padx=6)
+        # 根节点合并
         SEC(lp,"根节点合并","🔗").pack(fill="x",pady=(8,2))
         r7f=tk.Frame(lp,bg=BG2,padx=10,pady=8); r7f.pack(fill="x")
         r7=tk.Frame(r7f,bg=BG2); r7.pack(fill="x")
@@ -618,6 +1220,8 @@ class App(tk.Tk):
              "compressGeometry":self.v_draco.get(),
              "dracoQuantBits":int(self.v_draco_bits.get() or 14),
              "geometricErrorScale":round(self.v_geo_err.get(),2),
+             "maxSourceLodLevel":int(self.v_max_lod.get() or -1),
+             "mergeFineLods":self.v_merge_fine.get(),
              "mergeLevel":-1,  # -1=自动（由CLI根据瓦片数量智能计算）
              "mergeRoot":self.v_merge_root.get()}
         if self.v_7p.get():
@@ -684,6 +1288,8 @@ class App(tk.Tk):
             self.v_draco.set(c.get("compressGeometry",False))
             self.v_draco_bits.set(str(c.get("dracoQuantBits",14)))
             self.v_geo_err.set(c.get("geometricErrorScale",0.5))
+            self.v_max_lod.set(str(c.get("maxSourceLodLevel",-1)))
+            self.v_merge_fine.set(c.get("mergeFineLods",True))
             self.v_merge_root.set(c.get("mergeRoot",False))
             self._gell.configure(text=f"{self.v_geo_err.get():.2f}")
             self._upd_tex()  # refresh KTX2 sub-panel
@@ -733,9 +1339,14 @@ class App(tk.Tk):
         self._log_msg(f"\n{'═'*46}\n开始转换\n命令: {' '.join(cmd)}\n{'═'*46}\n","hd")
         self._set_stat("⏳ 转换中…"); self._prog.configure(mode="indeterminate"); self._prog.start(12)
         self._running=True
-        threading.Thread(target=self._run,args=(cmd,),daemon=True).start()
+        threading.Thread(
+            target=self._run,
+            args=(cmd, cfg["outputPath"], cfg["maxSourceLodLevel"],
+                  cfg["mergeFineLods"]),
+            daemon=True
+        ).start()
 
-    def _run(self,cmd):
+    def _run(self,cmd,output_dir,max_lod_level,merge_fine_lods):
         env=os.environ.copy()
         exe_dir=Path(EXE).parent
 
@@ -776,6 +1387,30 @@ class App(tk.Tk):
                 if m: done=int(m.group(1)); total=int(m.group(2)); self._q.put(("prog",done*100//total,done,total))
                 self._q.put(("log",line+"\n",tag))
             self._proc.wait(); rc=self._proc.returncode
+            if rc == 0 and max_lod_level >= 0:
+                try:
+                    pruned, deleted = prune_generated_lods(output_dir, max_lod_level)
+                    self._q.put((
+                        "log",
+                        f"[INFO] LOD 截止 L{max_lod_level}：移除 {pruned} 个深层瓦片节点、"
+                        f"{deleted} 个未引用瓦片文件\n",
+                        "info"
+                    ))
+                except Exception as e:
+                    self._q.put(("log", f"[ERR] 转换完成，但 LOD 后处理失败: {e}\n", "err"))
+                    rc = 1
+            if rc == 0 and merge_fine_lods:
+                try:
+                    groups, merged_tiles, deleted = merge_deep_lod_siblings(output_dir)
+                    self._q.put((
+                        "log",
+                        f"[INFO] 细层合并：合并 {groups} 组、涉及 {merged_tiles} 个瓦片，"
+                        f"删除 {deleted} 个旧文件\n",
+                        "info"
+                    ))
+                except Exception as e:
+                    self._q.put(("log", f"[ERR] 转换完成，但细层合并失败: {e}\n", "err"))
+                    rc = 1
             self._q.put(("log",f"\n{'═'*46}\n转换{'完成' if rc==0 else '失败'}，返回码: {rc}\n{'═'*46}\n","ok" if rc==0 else "err"))
             self._q.put(("done",rc))
         except Exception as e:

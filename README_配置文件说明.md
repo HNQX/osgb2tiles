@@ -38,6 +38,8 @@ GUI 保存的配置文件 `osgb2tiles_config.json` 可直接通过 `--config` �
   "dracoQuantBits":   14,
 
   "geometricErrorScale": 0.5,
+  "maxSourceLodLevel": -1,
+  "mergeFineLods": true,
 
   "verbose":         false,
 
@@ -130,6 +132,8 @@ GUI 保存的配置文件 `osgb2tiles_config.json` 可直接通过 `--config` �
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
 | `geometricErrorScale` | 浮点 | `0.5` | geometricError 比例系数 `[0.1~2.0]`。越大 LOD 切换越激进，加载越快但细节提前显示 |
+| `maxSourceLodLevel` | 整数 | `-1` | 最深源 LOD 层级；默认保留全部。设为 `20` 时，超出层级的 `_L数字_` 子树不进入最终 tileset，近景极限细节会减少。新版 CLI 可跳过转换，Python GUI 兼容旧版转换器并在完成后删除这些文件 |
+| `mergeFineLods` | 布尔 | `true` | Python GUI 转换完成后，将同一父瓦片下的 L21+ GLB/B3DM 兄弟内容合并为单个文件，保留原始几何与纹理并减少请求；会扩大该组的包围体，视野进入组内时可能多加载邻近内容 |
 
 ### 其他
 

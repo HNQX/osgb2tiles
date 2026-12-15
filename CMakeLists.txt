@@ -133,6 +133,27 @@ if(Ktx_FOUND)
 endif()
 
 # ============================================================
+# Release whole-program optimization (IPO/LTO)
+# ============================================================
+option(OSGB2TILES_ENABLE_IPO "Enable IPO/LTO for Release builds" ON)
+if(OSGB2TILES_ENABLE_IPO)
+    include(CheckIPOSupported)
+    check_ipo_supported(
+        RESULT OSGB2TILES_IPO_SUPPORTED
+        OUTPUT OSGB2TILES_IPO_ERROR
+        LANGUAGES CXX
+    )
+    if(OSGB2TILES_IPO_SUPPORTED)
+        set_property(TARGET osgb2tiles
+            PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
+        )
+        message(STATUS "Release IPO/LTO: enabled")
+    else()
+        message(STATUS "Release IPO/LTO: unavailable (${OSGB2TILES_IPO_ERROR})")
+    endif()
+endif()
+
+# ============================================================
 # 平台特定设置
 # ============================================================
 if(MSVC)
