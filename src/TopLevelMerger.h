@@ -2,7 +2,7 @@
 
 #include "Config.h"
 #include <nlohmann/json.hpp>
-#include <osg/BoundingBox.h>
+#include <osg/BoundingBox>
 #include <map>
 #include <memory>
 #include <string>
