@@ -1,5 +1,19 @@
 # 变更记录
 
+### 修复：日志宏与 Windows SDK `ERROR` 宏冲突导致 CI 编译失败
+
+- 现象：CI #36（8f7c21d）在「编译」步骤失败，首个报错位于 `OsgbReader.cpp:100`
+  （C2589 'constant': illegal token on right side of '::'）。
+- 根因：日志级别预判优化（0000485）把 `LogLevel::ERROR` 写进了 `LOG_ERROR`
+  宏体。wingdi.h——OSG 头链引入 windows.h 时携带——定义了 `#define ERROR 0`；
+  翻译单元在包含 OSG 头之后展开 `LOG_ERROR`，`LogLevel::ERROR` 被预处理替换为
+  `LogLevel::0`，语法崩溃。旧版宏体只调用小写成员函数 `error()`，从不出现
+  `ERROR` 字面量，故从未触发。
+- 修复：`LogLevel` 枚举成员统一改名 `DBG / INF / WRN / ERR`（`DEBUG` 一并
+  避开，防不同 SDK 环境同型问题）；`LOG_*` 宏体与全部引用点同步更名，与
+  include 顺序无关；日志输出标签字符串（ERROR/DEBUG/...）保持不变。
+  顺带修正：`log()` 内 urgent 判定恢复为 `>= WRN`（WARN 与 ERROR 都立即刷出）。
+
 ### 修复：b3dm 输出在 Cesium 中整体立起 90°（轴向预旋转缺失）
 
 - 现象：v2.3.2 及之前版本以默认 b3dm 格式输出时，Cesium 中城市平面竖立
