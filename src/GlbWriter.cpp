@@ -365,24 +365,24 @@ bool GlbWriter::writeGlb(const TileNode& node,
     tinygltf::Node gltfNode;
     gltfNode.mesh = 0;
 
-    // ── 轴向：仅独立 GLB（3D Tiles 1.1）需要 Z-up → Y-up ──────────────
-    // 顶点保持本地 ENU（Z-up，米）。两种载体的轴向口径不同：
-    //   * b3dm（3D Tiles 1.0）：内嵌 glTF 按规范就是 Z-up，Cesium 解包时
-    //     自行处理，**不能**加旋转，否则会倒置。
-    //   * 独立 .glb（3D Tiles 1.1）：glTF 2.0 自身规定 Y-up，Cesium 会对
-    //     内容施加 Y-up→Z-up 变换。若直接把 Z-up 顶点交出去，会被多转
-    //     90° 而躺倒。故这里先绕 X 轴 -90° 把内容转成 Y-up，两次变换抵消。
-    // glbData 非空 = writeB3dm 走内存序列化；为空 = 独立 .glb 文件。
-    if (glbData == nullptr) {
-        // 绕 X 轴 -90°（列主序）：(x, y, z) → (x, z, -y)
-        // 高度向量 (0,0,1) → (0,1,0)，即 Z-up 变 Y-up。
-        gltfNode.matrix = {
-            1.0, 0.0,  0.0, 0.0,
-            0.0, 0.0, -1.0, 0.0,
-            0.0, 1.0,  0.0, 0.0,
-            0.0, 0.0,  0.0, 1.0
-        };
-    }
+    // ── 轴向：所有载体统一 Z-up → Y-up 预旋转 ──────────────
+    // 顶点保持本地 ENU（Z-up，米）。glTF 无论装在哪个容器里都是 Y-up，
+    // Cesium（含 1.97+ ModelExperimental）对 tileset 内容默认按 Y-up
+    // 解读并施加 Y-up→Z-up 变换（tileset.asset.gltfUpAxis 缺省为 Y）。
+    // 若直接把 Z-up 顶点交出去，会被多转 90° 而立起。
+    // 故 b3dm（writeB3dm 内存序列化）与独立 .glb 统一先绕 X 轴 -90°
+    // 把内容转成 Y-up，两次变换抵消。
+    // 实证：2026-12-16 b3dm 版（无预旋转）在 Cesium 1.147 中城市平面
+    // 竖立成墙；旧注释「b3dm 内嵌 glTF 按规范就是 Z-up」为错误判断。
+    //
+    // 绕 X 轴 -90°（列主序）：(x, y, z) → (x, z, -y)
+    // 高度向量 (0,0,1) → (0,1,0)，即 Z-up 变 Y-up。
+    gltfNode.matrix = {
+        1.0, 0.0,  0.0, 0.0,
+        0.0, 0.0, -1.0, 0.0,
+        0.0, 1.0,  0.0, 0.0,
+        0.0, 0.0,  0.0, 1.0
+    };
 
     model.nodes.push_back(std::move(gltfNode));
     scene.nodes.push_back(0);

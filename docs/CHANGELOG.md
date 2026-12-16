@@ -1,5 +1,23 @@
 # 变更记录
 
+### 修复：b3dm 输出在 Cesium 中整体立起 90°（轴向预旋转缺失）
+
+- 现象：v2.3.2 及之前版本以默认 b3dm 格式输出时，Cesium 中城市平面竖立
+  成"墙"（整体多旋转 90°）；独立 .glb 输出正常（因其已带 Z-up→Y-up
+  预旋转矩阵）。
+- 根因：写出端两处（`GlbWriter`、`TopLevelMerger::writeMergedTile`）的旧
+  注释判断「b3dm 内嵌 glTF 按规范是 Z-up，不能加旋转」为误读。glTF 装在
+  b3dm（3D Tiles 1.0）还是独立 .glb（1.1）里，对 Cesium 而言都是 Y-up：
+  CesiumJS（含 1.97+ ModelExperimental，实测 1.147）在
+  `tileset.asset.gltfUpAxis` 缺省时一律按 Axis.Y 解读内容并施加
+  Y-up→Z-up 变换。Z-up 顶点无预旋转 → 被多转 90° → 立起。
+- 修复：两条写出路径统一加绕 X 轴 -90° 预旋转（与独立 glb 既有做法一致），
+  先把 Z-up 顶点转成 Y-up，与 Cesium 的变换抵消。
+- 既有 b3dm 数据不重转的应急方案：在根 tileset.json 的 `asset` 中加
+  `"gltfUpAxis": "Z"`（Cesium 读取该字段可改变所有内容的 up 轴解读，
+  2026-12-16 对 dao1 数据集实测有效）。注意该字段与预旋转互斥：带预旋转的
+  新数据不要再加此字段，否则反向立起。
+
 ### 性能优化：日志/界面管道不再拖慢转换（CPU 占用低根因）
 
 - 现象：开启详细日志时，PowerShell GUI 进程占满 ~1 个逻辑核，
