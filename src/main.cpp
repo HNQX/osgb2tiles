@@ -1397,6 +1397,7 @@ int main(int argc, char *argv[]) {
   LOG_INFO("  GLB/B3DM组装与写出: " + stageSeconds(stageTimings.writeUs));
   LOG_INFO("  根合并（墙钟）: " + stageSeconds(stageTimings.rootMergeUs));
   LOG_INFO("输出目录: " + cfg.outputPath);
+  Logger::instance().flush();
 
   return succeededBlocks > 0 ? 0 : 1;
 }

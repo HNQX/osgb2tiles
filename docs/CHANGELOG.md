@@ -1,5 +1,24 @@
 # 变更记录
 
+### 性能优化：日志/界面管道不再拖慢转换（CPU 占用低根因）
+
+- 现象：开启详细日志时，PowerShell GUI 进程占满 ~1 个逻辑核，
+  `osgb2tiles.exe` 平均仅 4%~9% CPU、经常等待。
+- 根因一（PowerShell GUI，`gui/Osgb2TilesGUI.ps1`）：`Pump-Stream` 用
+  `-join $buf[0..($n-1)]` 逐字符走 PowerShell 数组索引（8192 字符/块，
+  极慢），且 `Add-Log` 每条日志都 `AppendText + SelectionStart +
+  ScrollToCaret`，界面消化不过来，管道背压反过来卡住转换进程。
+  - 修复：改用 `[string]::new($buf, 0, $n)` 零拆分取子串；日志先写入
+    `StringBuilder`，每个 Timer Tick（300ms）批量 `AppendText +
+    ScrollToCaret` 一次；日志超过 80 万字符时保留后半 40 万字符。
+- 根因二（转换器，`src/Logger.h`）：每条日志都在全局 `mutex` 内直接
+  `fprintf(stdout) + fflush()`。管道写满时阻塞持锁线程，所有打印线程
+  连带停摆；DEBUG 关闭时 LOG 宏仍拼接字符串。
+  - 修复：改为每线程内部缓冲（64KB 或 100ms 批量刷出，WARN/ERROR 立即刷），
+    换出缓冲后再写，不持锁做 I/O；宏先判断级别，关闭时零字符串开销。
+    进程退出时显式 flush。
+---
+
 ### 修复：UASTC KTX2 编码内部线程竞态导致偶发整体挂死
 
 - 现象：v2.3.1 全量转换（科学岛数据 355 块，`--threads 8`，`--ktx2-mode

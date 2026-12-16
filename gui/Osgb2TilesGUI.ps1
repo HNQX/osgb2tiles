@@ -312,14 +312,30 @@ function Report-Env {
 Initialize-RuntimeEnv
 
 $script:errLeft = ''
+$script:pendingLog = New-Object System.Text.StringBuilder
 
-function Add-Log([string]$text) {
-    if ([string]::IsNullOrEmpty($text)) { return }
-    $logBox.AppendText($text + "`r`n")
+function Flush-Log {
+    if ($script:pendingLog.Length -le 0) { return }
+    $text = $script:pendingLog.ToString()
+    $script:pendingLog.Length = 0
+    $logBox.AppendText($text)
+    # 日志过长时截断前半，避免 TextBox 控件越来越卡
+    if ($logBox.TextLength -gt 800000) {
+        $logBox.Text = $logBox.Text.Substring($logBox.TextLength - 400000)
+    }
     if (-not $AutoTest) {
         $logBox.SelectionStart = $logBox.TextLength
         $logBox.ScrollToCaret()
     }
+}
+
+function Add-Log([string]$text) {
+    if ([string]::IsNullOrEmpty($text)) { return }
+    if ($AutoTest) {
+        $logBox.AppendText($text + "`r`n")
+        return
+    }
+    [void]$script:pendingLog.AppendLine($text)
 }
 
 function Get-MetaInfo([string]$dir) {
@@ -421,7 +437,9 @@ function Set-UiRunning([bool]$on) {
 function Pump-Stream([string]$kind) {
     if ($null -eq $script:proc) { return }
     $guard = 0
-    while ($guard -lt 64) {
+    # 单次最多连续取 16 块（后改为零拷贝子串，速度不再受逐字符索引拖累）；
+    # 日志洪峰时也不会一次 Timer Tick 里卡死界面。
+    while ($guard -lt 16) {
         $guard++
         if ($kind -eq 'out') {
             $task = $script:outTask
@@ -442,7 +460,7 @@ function Pump-Stream([string]$kind) {
             else { $script:errLeft = ''; $script:errTask = $null }
             return
         }
-        $chunk = -join $buf[0..($n - 1)]
+        $chunk = [string]::new($buf, 0, $n)
         $parts = ($left + $chunk) -split "`r?`n"
         $tail = $parts[$parts.Count - 1]
         for ($i = 0; $i -lt $parts.Count - 1; $i++) {
@@ -500,6 +518,7 @@ function Start-Conversion([string]$argLine) {
 
 function Complete-Conversion {
     Pump-All 5000
+    Flush-Log
     $code = Get-ProcExitCode
     Add-Log ''
     Add-Log ('===== 转换结束（退出码 ' + $code + '）=====')
@@ -513,6 +532,7 @@ function Complete-Conversion {
         $lblElapsed.Text = '失败'
         Add-Log '转换失败，请查看上面的日志。'
     }
+    Flush-Log
     Set-UiRunning $false
     try { $script:proc.Dispose() } catch { }
 }
@@ -636,6 +656,7 @@ $timer.add_Tick({
     if (-not $script:running) { return }
     Pump-Stream 'out'
     Pump-Stream 'err'
+    Flush-Log
     if ($script:proc -and $script:proc.HasExited) {
         Complete-Conversion
     } else {
@@ -682,6 +703,7 @@ if ($AutoTest) {
         Start-Sleep -Milliseconds 200
     }
     Pump-All 5000
+    Flush-Log
     [Console]::Out.WriteLine($logBox.Text)
     $code = Get-ProcExitCode
     [Console]::Out.WriteLine('EXITCODE: ' + $code)
